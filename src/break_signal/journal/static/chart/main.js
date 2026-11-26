@@ -7,6 +7,8 @@ import { buildChart, volumeData } from './panes.js';
 import { attachLegend } from './legend.js';
 import { DrawingStore } from './drawings.js';
 import { attachToolbar } from './toolbar.js';
+import { TextNote } from './primitives/text.js';
+import { Measure } from './primitives/measure.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -121,6 +123,7 @@ function attachDrawTools(el) {
   let tool = 'cursor';
   let draft = null;     // {prim, from} while a new drawing is being placed
   let drag = null;      // {prim, handle, last, before} while one is being moved
+  let ruler = null;     // the finished Measure on screen, if any: transient, never saved
 
   const fail = (e) => setStatus(`drawing not saved: ${e.message}`, true);
   const anchorsOf = (p) => JSON.stringify(p.toJSON().points);
@@ -145,8 +148,19 @@ function attachDrawTools(el) {
     state.chart.applyOptions({ handleScroll: on, handleScale: on });
   }
 
+  /** A Measure rides the series directly; everything else belongs to the store. */
+  function release(prim) {
+    if (prim instanceof Measure) state.price.detachPrimitive(prim);
+    else store.discard(prim);
+  }
+
+  function dropRuler() {
+    if (ruler) release(ruler);
+    ruler = null;
+  }
+
   function cancelDraft() {
-    if (draft) store.discard(draft.prim);
+    if (draft) release(draft.prim);
     draft = null;
   }
 
@@ -155,6 +169,7 @@ function attachDrawTools(el) {
     draft = null;
     state.toolbar.set('cursor');
     if (!d) return;
+    if (d.prim instanceof Measure) { ruler = d.prim; return; }
     try {
       await store.commit(d.prim);
     } catch (e) {
@@ -179,12 +194,26 @@ function attachDrawTools(el) {
     const pt = store.pointAt(p.x, p.y);
     if (!pt) return;                       // off scale: this press places nothing
     if (!draft) {
-      const need = store.anchors(tool);
+      const rule = tool === 'measure';
+      const need = rule ? Measure.POINTS : store.anchors(tool);
       if (!need) return;
+      let style;
+      if (tool === 'text') {
+        const text = TextNote.ask();
+        if (!text) return;                 // cancelled: the tool stays armed
+        style = { text };
+      }
       // Every anchor starts stacked on the press; the pointer then carries the
       // ones it has not fixed yet.
-      draft = { prim: store.draft(tool, Array.from({ length: need }, () => ({ ...pt }))),
-                from: p, placed: 0 };
+      const pts = Array.from({ length: need }, () => ({ ...pt }));
+      let prim;
+      if (rule) {
+        prim = new Measure({ points: pts });
+        state.price.attachPrimitive(prim);
+      } else {
+        prim = store.draft(tool, pts, style);
+      }
+      draft = { prim, from: p, placed: 0 };
     }
     // The press is where the anchor lands, not merely where the preview happened
     // to stop: a click-click with no mouse travel between the presses would
@@ -209,6 +238,7 @@ function attachDrawTools(el) {
 
   el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    dropRuler();                           // the next click clears a measure readout
     const p = at(e);
     if (!inPricePane(p.y)) return;
     if (tool !== 'cursor') { place(p); return; }
@@ -258,6 +288,7 @@ function attachDrawTools(el) {
   });
 
   function setTool(next) {
+    dropRuler();
     cancelDraft();
     tool = next || 'cursor';
     el.style.cursor = tool === 'cursor' ? '' : 'crosshair';

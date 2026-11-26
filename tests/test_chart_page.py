@@ -200,3 +200,38 @@ def test_chart_page_has_the_left_rail():
 
     asyncio.run(go())
     db.close()
+
+
+@pytest.mark.parametrize("mod", ["ray", "rect", "fib", "text", "measure"])
+def test_every_tool_module_is_served(mod):
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.get(f"/static/chart/primitives/{mod}.js")
+            assert r.status == 200
+            assert "extends DrawingPrimitive" in await r.text()
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_fib_levels_and_measure_is_transient():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            fib = await (await c.get("/static/chart/primitives/fib.js")).text()
+            for lvl in ("0.236", "0.382", "0.5", "0.618", "0.786"):
+                assert lvl in fib, lvl
+            store = await (await c.get("/static/chart/drawings.js")).text()
+            for kind in ("trendline", "hline", "ray", "rect", "fib", "text"):
+                assert kind in store, kind
+            # measure must not be in the persisted registry - the DB CHECK rejects it
+            assert "measure" not in store
+            body = await (await c.get("/chart")).text()
+            for tool in ("ray", "rect", "fib", "text", "measure"):
+                assert f'data-tool="{tool}"' in body, tool
+
+    asyncio.run(go())
+    db.close()

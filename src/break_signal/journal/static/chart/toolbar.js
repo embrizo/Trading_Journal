@@ -4,9 +4,9 @@
 // to once a drawing is finished. The rail only reports which tool is chosen; what
 // a tool does with the pointer is main.js' business, and whether a tool is saved
 // at all is the store's: every tool here maps to a storable `kind` in drawings.js'
-// KINDS registry, and a transient tool (one that draws but is never written to the
-// drawings table, e.g. a measure/ruler) would live on the rail without appearing
-// there.
+// KINDS registry. The one exception is `measure`, a transient ruler: it lives on
+// the rail but is never written to the drawings table (its CHECK rejects the kind),
+// so main.js attaches it straight to the series and drops it on the next click.
 
 export function attachToolbar(el, { onTool } = {}) {
   let tool = 'cursor';
