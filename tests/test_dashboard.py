@@ -40,7 +40,9 @@ def test_page_and_api(setup):
     async def go():
         async with TestClient(TestServer(app)) as c:
             r = await c.get("/")
-            assert r.status == 200 and "Break Signal" in await r.text() and "lightweight-charts" in await r.text()
+            body = await r.text()
+            assert r.status == 200 and "Break Signal" in body and "lightweight-charts@5.3.0" in body
+            assert "addCandlestickSeries" not in body       # v5 removed the per-type helpers
             # the page must revalidate, or an updated dashboard keeps serving the old UI
             assert "no-cache" in r.headers.get("Cache-Control", "")
             conf = await (await c.get("/api/config")).json()

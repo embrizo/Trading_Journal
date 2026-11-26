@@ -1,6 +1,6 @@
 # Claude handoff — Break Signal
 
-**Last Updated:** 2026-10-12 (session 12)
+**Last Updated:** 2026-11-27 (session 13)
 **Workspace:** two clones exist — `D:\etc\Program\7Days\Trading_Journal` (session 7) and
 `G:\7Days\Trading_Journal` (sessions 1–6, 8, 12). Neither is canonical; the remote is.
 Pull before working, and check `git status` in the *other* clone before assuming it is idle.
@@ -91,6 +91,7 @@ Full spec: [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) — algorithm (§2
 - **`render/`** — [chart.py](src/break_signal/render/chart.py): mplfinance snapshot with lines drawn.
 - **`backtest/`** — [replay.py](src/break_signal/backtest/replay.py): growing-window replay → CSV.
 - **`journal/`** — added 2026-09-20 (plan phases J0 + J1): [db.py](src/break_signal/journal/db.py) (`JournalDB`, SQLite WAL, separate `data/journal.db`, seed word bank), [models.py](src/break_signal/journal/models.py), [parser.py](src/break_signal/journal/parser.py) (one-line trade/close syntax), [analytics.py](src/break_signal/journal/analytics.py) (**the only place metrics are computed**), [rules.py](src/break_signal/journal/rules.py) (structured rule engine + seed rules), [similar.py](src/break_signal/journal/similar.py) (deterministic similar-trade ranking), [tools.py](src/break_signal/journal/tools.py) (`Tools` — the one shared JSON-safe tool surface), [mcp_server.py](src/break_signal/journal/mcp_server.py) (FastMCP stdio → Claude Code via [.mcp.json](.mcp.json)), [cli.py](src/break_signal/journal/cli.py) (`python -m break_signal.journal …`). Coach behaviour rules: [CLAUDE.md](CLAUDE.md). Spec: [`JOURNAL_AI_IMPLEMENTATION_PLAN.md`](JOURNAL_AI_IMPLEMENTATION_PLAN.md).
+- **`/chart` page** (2026-11-27, session 13) — a TradingView-style full-page chart served by `web.py` at `/chart`, ES modules under [`journal/static/chart/`](src/break_signal/journal/static/chart/) (no build step): `main.js` (wiring, data load, markers), `panes.js` (candles / volume / RSI panes), `legend.js` (crosshair OHLC), `drawings.js` (kinds, persistence, tool state), `toolbar.js` (tools, shortcuts, style picker), `api.js`, `format.js`, and `primitives/` (`base.js` plus `trendline`, `hline`, `ray`, `rect`, `fib`, `text`, `measure`). Drawings persist in the new `drawings` table via `GET/POST /api/drawings` (read open, write needs `web.write_token`); the coach reads them with the read-only `journal_drawings` tool (`Tools.drawings()`). **Lightweight Charts is pinned to 5.3.0** on both `/chart` and `/` (the dashboard was migrated from 4.2.0 in the same session).
 - **[watcher.py](src/break_signal/watcher.py)** — one (symbol, timeframe) async worker; **[__main__.py](src/break_signal/__main__.py)** — entrypoint / asyncio runner.
 
 ## Locked decisions
@@ -114,6 +115,13 @@ Full spec: [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) — algorithm (§2
 - **Memories are derived, never written by the LLM.** `memory.derive()` is the only source; the coach reads them. Thresholds: n ≥ 5, win ≥ 70 % / ≤ 35 %, 90 d; rules ≥ 3 breaks.
 - **All writes go through `journal/tools.py`** — CLI, MCP and (J3) Telegram. Never call `JournalDB.add_trade/close_trade` directly from a front-end; you'd skip rule checks, seeding, auto-link and ctx copy.
 - **Signal ids in alerts (J2).** The watcher inserts the `signals` row *before* dispatching so the alert footer can say `--signal <id>` / `skip <id>`. `signals` is UNIQUE on (symbol, tf, line_id, candle_ts); CSV imports synthesise `line_id = csv:<side>:<line>` because the CSV has no line id.
+- **`/chart` conventions (session 13, don't re-litigate).**
+  - **Timestamp units are mixed on purpose.** `candles[].time` and `indicators.*[].time` are **seconds**; `snapshot.lines[].anchor_ts`/`.last_ts`, `signals[].candle_ts`, `trades[].opened_ts`/`.closed_ts` and `drawings[].points[].ts` are **milliseconds**. `snapshot_from_candles` is the coach's `market_snapshot` MCP output and `dashboard.html` depends on its ms fields, so converting it would break both. `static/chart/primitives/base.js` owns the conversion via `msToSec`/`secToMs`, and a committed test asserts `main.js` contains no `/1000`.
+  - **`measure` is deliberately not a storable `kind`.** The DB CHECK rejects it, it is absent from `KINDS`, and a test asserts the word never appears in `drawings.js`. It attaches directly to the series.
+  - **`attachPrimitive` does not schedule a repaint in v5.3.0.** `base.js`'s `attached()` calls `requestUpdate()` for that reason; removing it makes every drawing attach correctly and render **invisible** — browser-only, invisible to pytest.
+  - **Drawings deliberately bypass `journal/tools.py` for writes.** The "all writes go through tools.py" rule above protects trade invariants (rule checks, tag seeding, signal auto-link, ctx copy); drawings have none. `Tools.drawings()` is the coach's read path only.
+  - **`drawings` was added to `_SCHEMA` with `CREATE TABLE IF NOT EXISTS` and no `SCHEMA_VERSION` bump**, following the `watchlist`/`price_alerts` precedent — the `_MIGRATIONS` rule governs new *columns* on existing tables.
+  - **Lightweight Charts 5.3.0** removed the v4 per-type helpers: use `chart.addSeries(LightweightCharts.CandlestickSeries | LineSeries | HistogramSeries, opts)` and `LightweightCharts.createSeriesMarkers(series, markers)` (create the handle once, then `.setMarkers(next)`). All of those were verified present on the standalone UMD global.
 
 ## Quick run commands
 
@@ -178,6 +186,7 @@ URL will fail on push rather than diverge — repoint it with
 - **On the `embri` machine OKX is DNS-blocked** (`www.okx.com`, `aws.okx.com`, etc. resolve to nothing — ISP block). `market_snapshot`, `replay.py`, and the watcher cannot fetch there without a VPN; the MCP tool returns a clear `error` in that case. Everything journal-side works offline.
 - Core + journal tests run with just numpy + pytest. `aiohttp`, `websockets`, `pandas`, `mplfinance`, `matplotlib` are needed for the full service; `mcp` for the MCP server (`pip install -e .[ai]`).
 - **Session 7 machine (`D:\etc\Program\7Days\Trading_Journal`)**: bare `python`/`pip` on PATH is the **hermes-agent venv** — another tool's environment. Don't install into it (session 7 did, early on: pandas, mplfinance, matplotlib, anthropic — additive, but it shouldn't happen again). Use the project venv instead: `.venv\Scripts\python` (gitignored), built with `python -m venv .venv` + `.venv\Scripts\python -m pip install -e ".[ai,dev]"`; 278 tests pass there on websockets 16 / google-genai 2.25. `.claude/launch.json` still says `python` (hermes); point it at `.venv\Scripts\python` if the service should run on the pinned versions. OKX returns 403 here too.
+- **`/chart` dev environment (session 13).** Run the service from a worktree with `PYTHONPATH=src` (`python -m break_signal -c config.yaml`). OKX is DNS-blocked on the dev machine, so `exchange: binance` is the fallback. **`PEPE-USDT-SWAP` cannot be charted against Binance**: Binance lists PEPE as `1000PEPEUSDT` and `to_symbol()` does not produce that — a pre-existing gap affecting PEPE, SHIB, BONK and similar 1000x-quoted coins. The `ClientConnectorDNSError ... www.okx.com` in the log is the watchlist price feed polling OKX regardless of `exchange` — harmless.
 
 ## Next steps
 
@@ -203,6 +212,15 @@ URL will fail on push rather than diverge — repoint it with
 7. **Tighten the backtest if you lean on it further** — the exit rule is a neutral proxy, and costs are still not modelled. `--rr` / `--horizon` sweeps would show how sensitive the 1D edge is; fees + funding would show whether 4H is merely break-even or actually negative net. Neither is built.
 
 ## Session log
+
+### Session 13 — 2026-11-27 (worktree `tradingview-chart`, Claude Code desktop)
+**In one line:** built a TradingView-style `/chart` page (three panes, seven persisted drawing tools, coach read access) on Lightweight Charts 5.3.0, then migrated the live dashboard off 4.2.0 so there is one library version.
+
+- **`/chart`:** candles + volume + RSI panes, crosshair OHLC legend, engine trendlines and signal/trade markers, seven drawing tools (trendline, hline, ray, rect, fib, text, measure) persisted per symbol and timeframe, read-only degradation without `web.write_token`, keyboard shortcuts and a style picker. Modules are listed under Architecture summary; the decisions future sessions must not re-open are under Key implementation notes ("`/chart` conventions").
+- **Backend:** `drawings` table, `GET/POST /api/drawings`, and the read-only `journal_drawings` coach tool (`Tools.drawings()`).
+- **Dashboard migration (the one risky step — `dashboard.html` is live on the GCP VM):** `/` moved from Lightweight Charts 4.2.0 to 5.3.0. `addCandlestickSeries` / both `addLineSeries` call sites (engine trendlines and the equity curve) became `addSeries(...)`; `candles.setMarkers` became one `createSeriesMarkers` handle (`candleMarkers`) created at startup and updated on each reload. `test_page_and_api` now demands `lightweight-charts@5.3.0` and no `addCandlestickSeries`. Verified in a browser on SOL 1D: candles, 5 trendlines and 17 signal markers render, console clean. The equity curve had no data on the dev journal (0 closed trades), so its series was exercised with synthetic points injected from the console. **Deploying this to the VM needs `docker compose up -d --build`** (the image bakes `src/` in), and a hard refresh.
+- **Not done:** 29 minor review findings from the chart tasks were deferred to the whole-branch review; `PEPE`-style 1000x symbols still cannot be charted on Binance.
+- **Tests:** full suite `-m "not live"` 396 passed, 4 deselected.
 
 ### Session 12 — 2026-10-10 (G: clone, Claude Code desktop)
 **In one line:** started building the break-and-retest signal from

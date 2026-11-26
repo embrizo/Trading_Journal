@@ -7,7 +7,7 @@
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAzMiAzMic+PHJlY3Qgd2lkdGg9JzMyJyBoZWlnaHQ9JzMyJyByeD0nNycgZmlsbD0nIzE3MWEyMScvPjxsaW5lIHgxPSc1JyB5MT0nMTgnIHgyPScyNycgeTI9JzE4JyBzdHJva2U9JyNlOWM0NmEnIHN0cm9rZS13aWR0aD0nMicgc3Ryb2tlLWRhc2hhcnJheT0nMyAzJyBzdHJva2UtbGluZWNhcD0ncm91bmQnLz48cGF0aCBkPSdNMTYgMjcgTDE2IDgnIHN0cm9rZT0nIzJhOWQ4Zicgc3Ryb2tlLXdpZHRoPSczJyBzdHJva2UtbGluZWNhcD0ncm91bmQnLz48cGF0aCBkPSdNOSAxNSBMMTYgNyBMMjMgMTUnIGZpbGw9J25vbmUnIHN0cm9rZT0nIzJhOWQ4Zicgc3Ryb2tlLXdpZHRoPSczJyBzdHJva2UtbGluZWNhcD0ncm91bmQnIHN0cm9rZS1saW5lam9pbj0ncm91bmQnLz48L3N2Zz4=">
 <link rel="apple-touch-icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAzMiAzMic+PHJlY3Qgd2lkdGg9JzMyJyBoZWlnaHQ9JzMyJyByeD0nNycgZmlsbD0nIzE3MWEyMScvPjxsaW5lIHgxPSc1JyB5MT0nMTgnIHgyPScyNycgeTI9JzE4JyBzdHJva2U9JyNlOWM0NmEnIHN0cm9rZS13aWR0aD0nMicgc3Ryb2tlLWRhc2hhcnJheT0nMyAzJyBzdHJva2UtbGluZWNhcD0ncm91bmQnLz48cGF0aCBkPSdNMTYgMjcgTDE2IDgnIHN0cm9rZT0nIzJhOWQ4Zicgc3Ryb2tlLXdpZHRoPSczJyBzdHJva2UtbGluZWNhcD0ncm91bmQnLz48cGF0aCBkPSdNOSAxNSBMMTYgNyBMMjMgMTUnIGZpbGw9J25vbmUnIHN0cm9rZT0nIzJhOWQ4Zicgc3Ryb2tlLXdpZHRoPSczJyBzdHJva2UtbGluZWNhcD0ncm91bmQnIHN0cm9rZS1saW5lam9pbj0ncm91bmQnLz48L3N2Zz4=">
 
-<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<script src="https://unpkg.com/lightweight-charts@5.3.0/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   :root { --bg:#0f1115; --panel:#171a21; --line:#262a33; --fg:#d7dae0; --muted:#8b91a0;
           --up:#2a9d8f; --dn:#e76f51; --res:#e9c46a; --sup:#4cc9f0; --accent:#a78bfa; }
@@ -154,10 +154,11 @@ const chartOpts = { autoSize: true, layout: { background: { color: '#171a21' }, 
   grid: { vertLines: { color: '#262a33' }, horzLines: { color: '#262a33' } },
   timeScale: { timeVisible: true, borderColor: '#262a33' }, rightPriceScale: { borderColor: '#262a33' } };
 const chart = LightweightCharts.createChart($('#chart'), chartOpts);
-const candles = chart.addCandlestickSeries({ upColor: '#2a9d8f', downColor: '#e76f51', wickUpColor: '#2a9d8f', wickDownColor: '#e76f51', borderVisible: false });
+const candles = chart.addSeries(LightweightCharts.CandlestickSeries, { upColor: '#2a9d8f', downColor: '#e76f51', wickUpColor: '#2a9d8f', wickDownColor: '#e76f51', borderVisible: false });
+const candleMarkers = LightweightCharts.createSeriesMarkers(candles, []);
 let lineSeries = [];
 const eqChart = LightweightCharts.createChart($('#equity'), { ...chartOpts, timeScale: { visible: false } });
-const eqSeries = eqChart.addLineSeries({ color: '#a78bfa', lineWidth: 2 });
+const eqSeries = eqChart.addSeries(LightweightCharts.LineSeries, { color: '#a78bfa', lineWidth: 2 });
 
 async function loadChart(fit = true) {
   const symbol = $('#symbol').value, tf = $('#tf').value;
@@ -174,7 +175,7 @@ async function loadChart(fit = true) {
     const prec = precisionFor(refPrice);
     candles.applyOptions({ priceFormat: { type: 'price', precision: prec, minMove: Math.pow(10, -prec) } });
     for (const ln of snap.lines || []) {
-      const s = chart.addLineSeries({ color: ln.side === 'resistance' ? '#e9c46a' : '#4cc9f0', lineWidth: 1, lastValueVisible: false, priceLineVisible: false });
+      const s = chart.addSeries(LightweightCharts.LineSeries, { color: ln.side === 'resistance' ? '#e9c46a' : '#4cc9f0', lineWidth: 1, lastValueVisible: false, priceLineVisible: false });
       s.setData([{ time: ln.anchor_ts / 1000, value: ln.anchor_value }, { time: ln.last_ts / 1000, value: ln.value }]);
       lineSeries.push(s);
     }
@@ -186,13 +187,13 @@ async function loadChart(fit = true) {
       if (t.closed_ts) markers.push({ time: t.closed_ts / 1000, position: 'aboveBar', color: t.r_multiple >= 0 ? '#2a9d8f' : '#e76f51', shape: 'square', text: `#${t.id} ${fmt(t.r_multiple)}R` });
     }
     markers.sort((a, b) => a.time - b.time);
-    candles.setMarkers(markers);
+    candleMarkers.setMarkers(markers);
     if (fit) chart.timeScale().fitContent();
     const sig = snap.last_bar_signal ? ` · <b>${snap.last_bar_signal.event}</b> on last bar` : '';
     $('#chart-info').innerHTML = `as of ${snap.as_of} · price ${fmt(snap.price, prec)} · ATR ${fmt(snap.atr, prec)} · RSI ${fmt(snap.rsi, 1)} · vol ${fmt(snap.vol_ratio)}× · ${(snap.lines || []).length} lines${sig}`;
     $('#status').textContent = '';
   } catch (e) {
-    candles.setData([]); candles.setMarkers([]);
+    candles.setData([]); candleMarkers.setMarkers([]);
     $('#chart-info').innerHTML = `<span class="err">chart unavailable: ${esc(e.message)}</span>`;
     $('#status').textContent = '';
   }

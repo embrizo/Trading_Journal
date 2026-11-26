@@ -261,6 +261,20 @@ with the model, prompt version and the exact tool results it saw. Numbers in a
 reply that don't appear in any tool result are flagged with ⚠. Try it without
 Telegram: `python -m break_signal.journal ask "how are my 4H breaks?"`.
 
+### TradingView-style chart (`/chart`)
+
+The same server also serves `http://<host>:8787/chart?symbol=SOL-USDT-SWAP&tf=1D`, a
+full-page chart built on Lightweight Charts 5.3.0: candles, a volume pane and an RSI
+pane, a crosshair OHLC legend, the engine's trendlines and your signal / trade
+markers. It reads the same `/api/chart` data as the dashboard.
+
+Seven drawing tools sit on the left toolbar: **trendline**, **horizontal line**,
+**ray**, **rectangle**, **fib retracement**, **text** and **measure**. Drawings are
+stored per symbol and timeframe in `journal.db` (the `drawings` table), so they come
+back on reload and from any browser. `measure` is a scratch ruler and is never
+stored. Drawing needs `web.write_token`, entered once on the page; without it the
+chart is read-only, and reading existing drawings and `measure` still work. The
+coach can read what you drew through the read-only `journal_drawings` tool.
 ## Tests
 
 ```bash
