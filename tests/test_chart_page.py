@@ -108,3 +108,22 @@ def test_static_route_does_not_escape_the_static_dir(path):
 
     asyncio.run(go())
     db.close()
+
+
+def test_page_builds_three_panes_with_rsi_bands():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            js = await (await c.get("/static/chart/panes.js")).text()
+            assert js.count("addPane()") == 2, "price + volume + RSI = two extra panes"
+            assert "setStretchFactor" in js
+            assert "HistogramSeries" in js and "LineSeries" in js
+            # RSI guide lines at the standard 30/70, drawn as price lines not series
+            assert "createPriceLine" in js and "70" in js and "30" in js
+            main = await (await c.get("/static/chart/main.js")).text()
+            for key in ("rsi14", "rsi_sma14", "vol_sma20"):
+                assert key in main, f"{key} must be consumed by the page"
+
+    asyncio.run(go())
+    db.close()

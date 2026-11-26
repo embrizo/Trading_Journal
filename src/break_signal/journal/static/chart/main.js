@@ -3,7 +3,7 @@
 
 import { getJSON } from './api.js';
 import { priceDecimals } from './format.js';
-import { buildChart } from './panes.js';
+import { buildChart, volumeData } from './panes.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -55,6 +55,13 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     // /api/chart gives candle `time` in epoch SECONDS, which is what Lightweight
     // Charts wants — nothing is divided here.
     state.price.setData(d.candles);
+    // Indicator arrays start later than the candles (warm-up is dropped server-side)
+    // and may be absent on a short backfill: an empty series is fine, a throw is not.
+    const ind = d.indicators || {};
+    state.volume.setData(volumeData(d.candles));
+    state.volMa.setData(ind.vol_sma20 || []);
+    state.rsi.setData(ind.rsi14 || []);
+    state.rsiMa.setData(ind.rsi_sma14 || []);
     const last = d.candles.length ? d.candles[d.candles.length - 1].close : 0;
     const p = priceDecimals(last);
     state.price.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: 10 ** -p } });
@@ -63,7 +70,7 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     if (d.symbol && d.symbol !== state.symbol) { state.symbol = d.symbol; syncUi(); }
     setStatus('');
   } catch (e) {
-    state.price.setData([]);
+    for (const s of [state.price, state.volume, state.volMa, state.rsi, state.rsiMa]) s.setData([]);
     setStatus(`chart unavailable: ${e.message}`, true);
   }
 }

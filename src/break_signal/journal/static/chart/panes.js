@@ -28,14 +28,60 @@ function chartOpts(LC) {
   };
 }
 
-/** Build the chart and its price pane.
+const UP = '#2a9d8f';
+const DN = '#e76f51';
+const RES = '#e9c46a';
+const ACCENT = '#a78bfa';
+
+/** Build the chart with its price, volume and RSI panes.
  *
- * Returns `{chart, price, panes}`, where `panes` maps a role to its pane index;
- * later tasks add their own panes to that map (volume, RSI) beside `price: 0`.
+ * Returns `{chart, price, volume, rsi, rsiMa, panes}`, where `panes` maps a role
+ * to its pane index. All three panes share the chart's single time scale.
  */
 export function buildChart(container) {
   const LC = window.LightweightCharts;
   const chart = LC.createChart(container, chartOpts(LC));
   const price = chart.addSeries(LC.CandlestickSeries, CANDLE_OPTS, 0);
-  return { chart, price, panes: { price: 0 } };
+
+  chart.addPane();
+  chart.addPane();
+  const panes = { price: 0, volume: 1, rsi: 2 };
+
+  // Volume and its average share their own overlay price scale so it never squashes the pane's axis.
+  const volume = chart.addSeries(LC.HistogramSeries, {
+    priceFormat: { type: 'volume' }, priceScaleId: 'volume', lastValueVisible: false, priceLineVisible: false,
+  }, panes.volume);
+  volume.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: 0 } });
+  // The 20-period volume average rides on the same hidden scale as the bars.
+  const volMa = chart.addSeries(LC.LineSeries, {
+    color: RES, lineWidth: 1, priceScaleId: 'volume', priceLineVisible: false, lastValueVisible: false,
+  }, panes.volume);
+
+  const rsi = chart.addSeries(LC.LineSeries, {
+    color: ACCENT, lineWidth: 1, priceLineVisible: false,
+    priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+  }, panes.rsi);
+  const rsiMa = chart.addSeries(LC.LineSeries, {
+    color: RES, lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
+  }, panes.rsi);
+
+  // Standard RSI guides, as price lines on the RSI series rather than extra series.
+  const guide = (p, style) => rsi.createPriceLine({
+    price: p, color: '#8b91a0', lineWidth: 1, lineStyle: style, axisLabelVisible: true, title: '',
+  });
+  guide(70, LC.LineStyle.Dashed);
+  guide(50, LC.LineStyle.Dotted);
+  guide(30, LC.LineStyle.Dashed);
+
+  const stretch = [3, 1, 1];
+  chart.panes().forEach((p, i) => p.setStretchFactor(stretch[i]));
+
+  return { chart, price, volume, volMa, rsi, rsiMa, panes };
+}
+
+/** Volume histogram points from candles, each bar coloured by its direction. */
+export function volumeData(candles) {
+  return (candles || []).map(c => ({
+    time: c.time, value: c.volume, color: c.close >= c.open ? UP : DN,
+  }));
 }
