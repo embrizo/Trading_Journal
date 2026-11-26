@@ -94,6 +94,12 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
         return web.FileResponse(STATIC / "dashboard.html",
                                 headers={"Cache-Control": "no-cache"})
 
+    async def chart_page(_req):
+        # Same revalidate reasoning as `index` above: the shell is tiny and its
+        # ES modules change with every release, so never let it stick in a cache.
+        return web.FileResponse(STATIC / "chart.html",
+                                headers={"Cache-Control": "no-cache"})
+
     async def api_config(_req):
         # Collect symbols already in the journal for the symbol picker suggestions
         try:
@@ -184,6 +190,7 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
         return respond({"symbol": symbol, "tf": tf, "drawings": db.drawings_for(symbol, tf)})
 
     app.router.add_get("/", index)
+    app.router.add_get("/chart", chart_page)
     app.router.add_get("/api/config", api_config)
     app.router.add_get("/api/summary", api_summary)
     app.router.add_get("/api/trades", api_trades)
@@ -191,6 +198,9 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
     app.router.add_get("/api/chart", api_chart)
     app.router.add_get("/api/watchlist", api_watchlist)
     app.router.add_get("/api/drawings", api_drawings)
+    # /chart's ES modules, served as-is (no build step). show_index and
+    # follow_symlinks stay off so nothing outside STATIC is reachable.
+    app.router.add_static("/static/", STATIC, show_index=False, follow_symlinks=False)
     if cfg.web.write_token:
         app.router.add_post("/api/do", _make_write_handler(cfg, tools, respond))
         app.router.add_post("/api/watchlist", _make_watchlist_handler(cfg, db, respond))

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Break Signal — chart</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAzMiAzMic+PHJlY3Qgd2lkdGg9JzMyJyBoZWlnaHQ9JzMyJyByeD0nNycgZmlsbD0nIzE3MWEyMScvPjxsaW5lIHgxPSc1JyB5MT0nMTgnIHgyPScyNycgeTI9JzE4JyBzdHJva2U9JyNlOWM0NmEnIHN0cm9rZS13aWR0aD0nMicgc3Ryb2tlLWRhc2hhcnJheT0nMyAzJyBzdHJva2UtbGluZWNhcD0ncm91bmQnLz48cGF0aCBkPSdNMTYgMjcgTDE2IDgnIHN0cm9rZT0nIzJhOWQ4Zicgc3Ryb2tlLXdpZHRoPSczJyBzdHJva2UtbGluZWNhcD0ncm91bmQnLz48cGF0aCBkPSdNOSAxNSBMMTYgNyBMMjMgMTUnIGZpbGw9J25vbmUnIHN0cm9rZT0nIzJhOWQ4Zicgc3Ryb2tlLXdpZHRoPSczJyBzdHJva2UtbGluZWNhcD0ncm91bmQnIHN0cm9rZS1saW5lam9pbj0ncm91bmQnLz48L3N2Zz4=">
+
+<!-- Pinned: v5 removed the v4 addXxxSeries helpers this page does not use, and
+     the whole /chart page is written against the 5.3.0 API. -->
+<script src="https://unpkg.com/lightweight-charts@5.3.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+  /* same custom properties as the dashboard, so the two pages are one product */
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262a33; --fg:#d7dae0; --muted:#8b91a0;
+          --up:#2a9d8f; --dn:#e76f51; --res:#e9c46a; --sup:#4cc9f0; --accent:#a78bfa; }
+  * { box-sizing:border-box }
+  html, body { height:100%; margin:0; overflow:hidden }
+  body { background:var(--bg); color:var(--fg); font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif }
+
+  #topbar { position:absolute; inset:0 0 auto 0; height:44px; display:flex; align-items:center; gap:10px;
+            padding:0 12px; border-bottom:1px solid var(--line); background:var(--bg); z-index:2 }
+  #home { display:flex; flex:none; color:var(--fg) }
+  #symbol { width:180px; text-transform:uppercase; background:var(--panel); color:var(--fg);
+            border:1px solid var(--line); border-radius:6px; padding:5px 9px; font:inherit }
+  #symbol:focus { outline:none; border-color:var(--accent) }
+  #tfs { display:flex; gap:4px }
+  #tfs button { background:var(--panel); color:var(--muted); border:1px solid var(--line); border-radius:6px;
+                padding:4px 10px; font:inherit; cursor:pointer }
+  #tfs button:hover { color:var(--fg); border-color:var(--accent) }
+  #tfs button.on { color:var(--fg); border-color:var(--accent) }
+  .muted { color:var(--muted) }
+  #hdr { font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  #status { margin-left:auto; font-size:12px; white-space:nowrap }
+  #status.err { color:var(--dn) }
+
+  /* left rail: tool buttons land here in a later task */
+  #rail { position:absolute; inset:44px auto 0 0; width:48px; border-right:1px solid var(--line);
+          background:var(--bg); z-index:1 }
+  #chart { position:absolute; inset:44px 0 0 48px }
+</style>
+</head>
+<body>
+<div id="topbar">
+  <a id="home" href="/" title="journal dashboard">
+    <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="7" fill="#171a21"/>
+      <line x1="5" y1="18" x2="27" y2="18" stroke="#e9c46a" stroke-width="2" stroke-dasharray="3 3" stroke-linecap="round"/>
+      <path d="M16 27 L16 8" stroke="#2a9d8f" stroke-width="3" stroke-linecap="round"/>
+      <path d="M9 15 L16 7 L23 15" fill="none" stroke="#2a9d8f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </a>
+  <input id="symbol" list="symbol-list" placeholder="e.g. SOL" autocomplete="off" spellcheck="false">
+  <datalist id="symbol-list"></datalist>
+  <span id="tfs"></span>
+  <span id="hdr" class="muted"></span>
+  <span id="status" class="muted"></span>
+</div>
+<div id="rail"></div>
+<div id="chart"></div>
+<script type="module" src="/static/chart/main.js"></script>
+</body>
+</html>
