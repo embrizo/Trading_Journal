@@ -225,6 +225,12 @@ class Tools:
         """FACT: the trader's structured rules."""
         return rules.list_rules(self.db)
 
+    def drawings(self, symbol: str, tf: str) -> dict:
+        """FACT: what the trader drew by hand on the /chart page for this symbol + tf."""
+        sym = self._sym(symbol)
+        rows = self.db.drawings_for(sym, tf)
+        return {"symbol": sym, "tf": tf, "n": len(rows), "drawings": rows}
+
     # ── CALC ────────────────────────────────────────────────────────────
     def stats(self, period: str = "all", symbol: str | None = None, tf: str | None = None,
               direction: str | None = None, tags: list[str] | None = None) -> dict:

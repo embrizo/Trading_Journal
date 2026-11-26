@@ -88,6 +88,14 @@ def journal_list_rules() -> list[dict]:
     return T.list_rules()
 
 
+@mcp.tool()
+def journal_drawings(symbol: str, tf: str) -> dict:
+    """FACT (what the trader drew by hand): trendlines, horizontal levels, rays, boxes, fibs and
+    notes saved on the /chart page for this symbol + tf, each with kind and {ts, price} points.
+    Cite them as the trader's own markings, not engine calculations."""
+    return T.drawings(symbol, tf)
+
+
 # ── CALC ────────────────────────────────────────────────────────────────────
 @mcp.tool()
 def journal_stats(period: str = "all", symbol: str | None = None, tf: str | None = None,

@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -173,6 +174,14 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
             "poll_seconds": cfg.web.watchlist_poll_seconds,
         })
 
+    async def api_drawings(req):
+        """What was drawn on /chart for one (symbol, tf). Read-only, no token."""
+        symbol = req.query.get("symbol", "").strip().upper()
+        tf = req.query.get("tf", "").strip()
+        if not symbol or not tf:
+            return respond({"error": "symbol and tf required"}, status=400)
+        return respond({"symbol": symbol, "tf": tf, "drawings": db.drawings_for(symbol, tf)})
+
     app.router.add_get("/", index)
     app.router.add_get("/api/config", api_config)
     app.router.add_get("/api/summary", api_summary)
@@ -180,11 +189,14 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
     app.router.add_get("/api/signals", api_signals)
     app.router.add_get("/api/chart", api_chart)
     app.router.add_get("/api/watchlist", api_watchlist)
+    app.router.add_get("/api/drawings", api_drawings)
     if cfg.web.write_token:
         app.router.add_post("/api/do", _make_write_handler(cfg, tools, respond))
         app.router.add_post("/api/watchlist", _make_watchlist_handler(cfg, db, respond))
         app.router.add_post("/api/alerts", _make_alerts_handler(cfg, db, respond))
-        log.info("web: writes enabled at /api/do, /api/watchlist, /api/alerts (token required)")
+        app.router.add_post("/api/drawings", _make_drawings_handler(cfg, db, respond))
+        log.info("web: writes enabled at /api/do, /api/watchlist, /api/alerts, /api/drawings "
+                 "(token required)")
 
 
 HELP = """add <SYM> [<tf>] long|short <entry> [sl x] [tp x] [size x] [risk x[%]] [#tags] [-- reason]
@@ -372,6 +384,93 @@ def _make_alerts_handler(cfg: "Config", db: JournalDB, respond):
             return respond({"error": f"bad request: {e}"}, status=400)
         log.info("web: alerts %s", msg)
         return respond({"ok": True, "message": msg, "alerts": db.alerts_all()})
+
+    return handler
+
+
+DRAWING_KINDS = ("trendline", "hline", "ray", "rect", "fib", "text")
+
+
+def _check_points(points: Any) -> list[dict]:
+    """A non-empty list of {"ts", "price"} with real numbers, or ValueError naming `points`."""
+    if not isinstance(points, list) or not points:
+        raise ValueError("points must be a non-empty list of {ts, price}")
+    for p in points:
+        if not isinstance(p, dict):
+            raise ValueError("points must be a non-empty list of {ts, price}")
+        for k in ("ts", "price"):
+            v = p.get(k)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                raise ValueError(f"points[].{k} must be a finite number")
+    return points
+
+
+def _make_drawings_handler(cfg: "Config", db: JournalDB, respond):
+    """POST /api/drawings — add / update / remove / clear chart drawings (token).
+
+    Drawings are page state, not journal records, so this talks to the DB directly
+    like the watchlist and alerts handlers (no trade invariants to protect).
+    """
+    token = cfg.web.write_token
+
+    async def handler(req):
+        if _bad_token(req, token):
+            return respond({"error": "forbidden — wrong or missing X-Journal-Token"}, status=403)
+        try:
+            body = json.loads(await req.text() or "{}") or {}
+        except json.JSONDecodeError:
+            return respond({"error": "body must be JSON"}, status=400)
+        if not isinstance(body, dict):
+            return respond({"error": "body must be a JSON object"}, status=400)
+        action = str(body.get("action", "")).lower()
+        extra: dict[str, Any] = {}
+        try:
+            if action in ("add", "clear"):
+                symbol = str(body.get("symbol", "")).strip().upper()
+                tf = str(body.get("tf", "")).strip()
+                if not symbol:
+                    return respond({"error": "symbol required"}, status=400)
+                if not tf:
+                    return respond({"error": "tf required"}, status=400)
+                if action == "add":
+                    kind = str(body.get("kind", "")).strip().lower()
+                    if kind not in DRAWING_KINDS:
+                        return respond({"error": f"kind must be one of {'|'.join(DRAWING_KINDS)}"},
+                                       status=400)
+                    points = _check_points(body.get("points"))
+                    style = body.get("style")
+                    if style is not None and not isinstance(style, dict):
+                        return respond({"error": "style must be an object"}, status=400)
+                    extra["id"] = db.drawing_add(symbol, tf, kind, points, style)
+                    msg = f"drawing #{extra['id']}: {symbol} {tf} {kind}"
+                else:
+                    n = db.drawings_clear(symbol, tf)
+                    msg = f"cleared {n} drawings on {symbol} {tf}"
+            elif action in ("update", "remove"):
+                did = int(body["id"])
+                points, style = body.get("points"), body.get("style")
+                if action == "update":
+                    if points is None and style is None:
+                        return respond({"error": "update needs points and/or style"}, status=400)
+                    if points is not None:
+                        points = _check_points(points)
+                    if style is not None and not isinstance(style, dict):
+                        return respond({"error": "style must be an object"}, status=400)
+                row = db.conn.execute("SELECT symbol, tf FROM drawings WHERE id=?", (did,)).fetchone()
+                if row is None:
+                    return respond({"error": f"no drawing #{did}"}, status=404)
+                symbol, tf = row[0], row[1]
+                if action == "remove":
+                    db.drawing_remove(did)
+                else:
+                    db.drawing_update(did, points, style)
+                msg = f"{action} drawing #{did}"
+            else:
+                return respond({"error": "action must be add|update|remove|clear"}, status=400)
+        except (KeyError, TypeError, ValueError) as e:
+            return respond({"error": f"bad request: {e}"}, status=400)
+        log.info("web: drawings %s", msg)
+        return respond({"ok": True, **extra, "drawings": db.drawings_for(symbol, tf)})
 
     return handler
 
