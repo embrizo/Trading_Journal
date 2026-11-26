@@ -164,9 +164,16 @@ function attachDrawTools(el) {
 
   /** A press with a tool chosen: start the drawing, or finish a click-click one. */
   function place(p) {
-    if (draft) { commitDraft(); return; }
-    const need = store.anchors(tool);
     const pt = store.pointAt(p.x, p.y);
+    if (draft) {
+      // The second click is where the anchor lands, not merely where the preview
+      // happened to stop: a click-click with no mouse travel between the two
+      // presses would otherwise commit both anchors on the same spot.
+      if (pt) draft.prim.movePoint(draft.prim.points.length - 1, pt);
+      commitDraft();
+      return;
+    }
+    const need = store.anchors(tool);
     if (!need || !pt) return;
     // Every anchor starts on the press; the pointer then moves the last one.
     draft = { prim: store.draft(tool, Array.from({ length: need }, () => ({ ...pt }))), from: p };
@@ -198,6 +205,10 @@ function attachDrawTools(el) {
     drag = { prim: hit, handle: hit.hitHandle(p.x, p.y), last, before: anchorsOf(hit) };
     setInteractive(false);
     el.setPointerCapture(e.pointerId);
+    // preventDefault below keeps the press from reaching the chart's own pan —
+    // but it also suppresses the focus change, which would leave the caret in
+    // the symbol box and send the Delete that follows there instead of here.
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     e.preventDefault();
   });
 

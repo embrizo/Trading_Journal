@@ -53,6 +53,19 @@ export class DrawingStore {
     return this.items.size;
   }
 
+  /** Put a primitive on the series and ask the chart to repaint.
+   *
+   * attachPrimitive on its own does not schedule a frame in v5.3.0: on a fresh
+   * page the chart is still settling and repaints anyway, but after a symbol or
+   * timeframe switch nothing else is pending, so the adopted drawings would
+   * stay invisible until the next crosshair move.
+   */
+  _attach(p) {
+    this.series.attachPrimitive(p);
+    p.requestUpdate();
+    return p;
+  }
+
   /** Attach one stored row. A kind this build does not draw is skipped rather
    *  than fatal, so an older page stays usable against a newer table. */
   _adopt(row) {
@@ -61,8 +74,7 @@ export class DrawingStore {
     const p = new Cls({ points: row.points, style: row.style });
     p.id = row.id;
     this.items.set(row.id, p);
-    this.series.attachPrimitive(p);
-    return p;
+    return this._attach(p);
   }
 
   byId(id) {
@@ -82,8 +94,7 @@ export class DrawingStore {
     this._drafts += 1;
     p.draftKey = `draft-${this._drafts}`;
     this.items.set(p.draftKey, p);
-    this.series.attachPrimitive(p);
-    return p;
+    return this._attach(p);
   }
 
   /** Take a primitive off the chart (and out of the map) without a write. */
