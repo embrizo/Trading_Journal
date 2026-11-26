@@ -5,6 +5,8 @@ import { getJSON } from './api.js';
 import { priceDecimals, msToSec, fmt } from './format.js';
 import { buildChart, volumeData } from './panes.js';
 import { attachLegend } from './legend.js';
+import { DrawingStore } from './drawings.js';
+import { attachToolbar } from './toolbar.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -15,7 +17,8 @@ const BARS = 500;
 
 /** Page state. Later tasks hang their own series and tools off this object. */
 export const state = { chart: null, price: null, panes: null, cfg: {}, symbol: '', tf: '',
-                       lineSeries: [], markers: null, legend: null };
+                       lineSeries: [], markers: null, legend: null,
+                       drawings: null, toolbar: null };
 
 const RES = '#e9c46a';
 const SUP = '#4cc9f0';
@@ -89,6 +92,155 @@ function symbolSuggestions(cfg) {
   return syms.length ? syms : [FALLBACK_SYMBOL];
 }
 
+/** Stored drawings for the instrument just charted.
+ *
+ * Separate try/catch: a drawings failure (no token, a 400) must report itself
+ * without blanking the candles that already loaded fine.
+ */
+async function loadDrawings(symbol, tf) {
+  try {
+    await state.drawings.load(symbol, tf);
+  } catch (e) {
+    setStatus(`drawings unavailable: ${e.message}`, true);
+  }
+}
+
+/** The drawing pointer state machine over the price pane.
+ *
+ * With a tool chosen, the first press starts a draft the pointer previews, and
+ * the release after a drag — or the next press, for a click-click — commits it
+ * and hands the rail back to `cursor`. With `cursor`, a press selects what is
+ * under it and drags either one handle or the whole object; the write happens
+ * once, on release, never per mouse-move. `Delete` removes the selection.
+ *
+ * Returns `{setTool}` for the rail to call; the rail is the only thing that
+ * changes the active tool.
+ */
+function attachDrawTools(el) {
+  const store = state.drawings;
+  let tool = 'cursor';
+  let draft = null;     // {prim, from} while a new drawing is being placed
+  let drag = null;      // {prim, handle, last, before} while one is being moved
+
+  const fail = (e) => setStatus(`drawing not saved: ${e.message}`, true);
+  const anchorsOf = (p) => JSON.stringify(p.toJSON().points);
+
+  /** Pointer position in the chart's own pixel space: #chart has no padding, so
+   *  the container's top-left is the price pane's origin. */
+  function at(e) {
+    const r = el.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  /** Drawings belong to the price pane only; ignore presses in volume or RSI. */
+  function inPricePane(y) {
+    const pane = (state.chart.panes() || [])[0];
+    const h = pane && typeof pane.getHeight === 'function' ? pane.getHeight() : null;
+    return h === null || y <= h;
+  }
+
+  /** Freeze the chart's own pan/zoom while the pointer is drawing or dragging,
+   *  so it moves the drawing and not the viewport. */
+  function setInteractive(on) {
+    state.chart.applyOptions({ handleScroll: on, handleScale: on });
+  }
+
+  function cancelDraft() {
+    if (draft) store.discard(draft.prim);
+    draft = null;
+  }
+
+  async function commitDraft() {
+    const d = draft;
+    draft = null;
+    state.toolbar.set('cursor');
+    if (!d) return;
+    try {
+      await store.commit(d.prim);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  /** A press with a tool chosen: start the drawing, or finish a click-click one. */
+  function place(p) {
+    if (draft) { commitDraft(); return; }
+    const need = store.anchors(tool);
+    const pt = store.pointAt(p.x, p.y);
+    if (!need || !pt) return;
+    // Every anchor starts on the press; the pointer then moves the last one.
+    draft = { prim: store.draft(tool, Array.from({ length: need }, () => ({ ...pt }))), from: p };
+    if (need === 1) commitDraft();
+  }
+
+  async function endDrag() {
+    const d = drag;
+    drag = null;
+    setInteractive(tool === 'cursor');
+    if (!d || d.prim.id == null || anchorsOf(d.prim) === d.before) return;
+    try {
+      await store.update(d.prim.id);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    const p = at(e);
+    if (!inPricePane(p.y)) return;
+    if (tool !== 'cursor') { place(p); return; }
+    const hit = store.at(p.x, p.y);
+    store.select(hit);
+    if (!hit) return;                      // empty space: leave the pan to the chart
+    const last = store.pointAt(p.x, p.y);
+    if (!last) return;
+    drag = { prim: hit, handle: hit.hitHandle(p.x, p.y), last, before: anchorsOf(hit) };
+    setInteractive(false);
+    el.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+
+  el.addEventListener('pointermove', (e) => {
+    const p = at(e);
+    const pt = store.pointAt(p.x, p.y);
+    if (!pt) return;
+    if (draft) { draft.prim.movePoint(draft.prim.points.length - 1, pt); return; }
+    if (!drag) return;
+    if (drag.handle >= 0) drag.prim.movePoint(drag.handle, pt);
+    else drag.prim.moveBy(pt.ts - drag.last.ts, pt.price - drag.last.price);
+    drag.last = pt;
+  });
+
+  el.addEventListener('pointerup', (e) => {
+    if (drag) { endDrag(); return; }
+    // A press-drag-release draws in one gesture; a press that did not travel is
+    // the first of two clicks, so the draft waits for the second.
+    const p = at(e);
+    if (draft && Math.hypot(p.x - draft.from.x, p.y - draft.from.y) > 4) commitDraft();
+  });
+  el.addEventListener('pointercancel', () => { if (drag) endDrag(); });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    const sel = store.selected;
+    if (!sel || sel.id == null) return;
+    e.preventDefault();
+    store.remove(sel.id).catch(fail);
+  });
+
+  function setTool(next) {
+    cancelDraft();
+    tool = next || 'cursor';
+    el.style.cursor = tool === 'cursor' ? '' : 'crosshair';
+    setInteractive(tool === 'cursor');
+  }
+
+  return { setTool };
+}
+
 async function loadChart(symbol, tf, { fit = true } = {}) {
   state.symbol = symbol;
   state.tf = tf;
@@ -112,6 +264,9 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     const p = priceDecimals(last);
     state.price.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: 10 ** -p } });
     drawLines(d.snapshot);
+    // Drop the previous instrument's drawings before the new ones load, so no
+    // drag can ever write one symbol's drawing onto another's row.
+    state.drawings.detachAll();
     state.markers.setMarkers(buildMarkers(d.signals, d.trades));
     state.legend.setCandles(d.candles);
     // Badge: the engine params in the engine's own order, like the Pine badge.
@@ -120,9 +275,13 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     // The server resolves aliases (SOL → SOL-USDT-SWAP); show what it charted.
     if (d.symbol && d.symbol !== state.symbol) { state.symbol = d.symbol; syncUi(); }
     setStatus('');
+    // Last, and with the symbol the server charted: the drawings table is keyed
+    // by the canonical symbol, not by whatever was typed.
+    await loadDrawings(d.symbol || symbol, tf);
   } catch (e) {
     for (const s of [state.price, state.volume, state.volMa, state.rsi, state.rsiMa]) s.setData([]);
     clearLines();
+    state.drawings.detachAll();
     state.markers.setMarkers([]);
     state.legend.setCandles([]);
     setStatus(`chart unavailable: ${e.message}`, true);
@@ -136,6 +295,11 @@ export async function boot() {
   state.markers = window.LightweightCharts.createSeriesMarkers(state.price, []);
   state.legend = attachLegend({ chart: state.chart, price: state.price,
                                 els: { ohlc: $('#ohlc'), badge: $('#badge') } });
+  // Drawings: the store attaches primitives to the candlestick series, the rail
+  // picks the tool and the pointer handlers turn gestures into anchors.
+  state.drawings = new DrawingStore({ chart: state.chart, series: state.price });
+  const tools = attachDrawTools($('#chart'));
+  state.toolbar = attachToolbar($('#rail'), { onTool: (t) => tools.setTool(t) });
 
   try {
     state.cfg = await getJSON('/api/config');

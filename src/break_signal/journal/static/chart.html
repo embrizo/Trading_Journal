@@ -33,9 +33,15 @@
   #status { margin-left:auto; font-size:12px; white-space:nowrap }
   #status.err { color:var(--dn) }
 
-  /* left rail: tool buttons land here in a later task */
+  /* left rail: one button per drawing tool, `cursor` the resting state */
   #rail { position:absolute; inset:44px auto 0 0; width:48px; border-right:1px solid var(--line);
-          background:var(--bg); z-index:1 }
+          background:var(--bg); z-index:1; display:flex; flex-direction:column; align-items:center;
+          gap:4px; padding:6px 0 }
+  #rail button { width:34px; height:34px; display:grid; place-items:center; background:transparent;
+                 color:var(--muted); border:1px solid transparent; border-radius:6px; cursor:pointer;
+                 padding:0 }
+  #rail button:hover { color:var(--fg); border-color:var(--line) }
+  #rail button.on { color:var(--accent); border-color:var(--accent); background:var(--panel) }
   #chart { position:absolute; inset:44px 0 0 48px }
 
   /* OHLC legend + indicator badge, floating over the top-left of the price pane */
@@ -62,7 +68,29 @@
   <span id="hdr" class="muted"></span>
   <span id="status" class="muted"></span>
 </div>
-<div id="rail"></div>
+<div id="rail">
+  <button data-tool="cursor" title="Cursor — select, move or delete a drawing">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+      <path d="M5 3 L5 19 L9.5 14.5 L12.5 21 L15 20 L12 13.5 L18.5 13.5 Z"/>
+    </svg>
+  </button>
+  <button data-tool="trendline" title="Trendline — click, then click again">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <path d="M4 20 L20 4"/>
+      <rect x="2" y="18" width="4" height="4" fill="currentColor" stroke="none"/>
+      <rect x="18" y="2" width="4" height="4" fill="currentColor" stroke="none"/>
+    </svg>
+  </button>
+  <button data-tool="hline" title="Horizontal line — one click">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <path d="M3 12 L21 12"/>
+      <rect x="10" y="10" width="4" height="4" fill="currentColor" stroke="none"/>
+    </svg>
+  </button>
+</div>
 <div id="chart"></div>
 <div id="legend"><div id="ohlc"></div><div id="badge"></div></div>
 <script type="module" src="/static/chart/main.js"></script>

@@ -150,3 +150,41 @@ def test_legend_and_overlays_are_wired():
 
     asyncio.run(go())
     db.close()
+
+
+def test_drawing_modules_implement_the_v5_primitive_contract():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            base = await (await c.get("/static/chart/primitives/base.js")).text()
+            for hook in ("paneViews", "updateAllViews", "attached", "detached"):
+                assert hook in base, f"primitive must implement {hook}"
+            assert "hitTest" in base and "distanceToSegment" in base
+            # Review Focus 4 — must not rely on timeToCoordinate alone
+            assert "logicalToCoordinate" in base, "needs a past-the-last-bar fallback"
+            store = await (await c.get("/static/chart/drawings.js")).text()
+            assert "attachPrimitive" in store and "detachPrimitive" in store
+            assert "detachAll" in store and "KINDS" in store
+            assert "/api/drawings" in store
+            main = await (await c.get("/static/chart/main.js")).text()
+            assert "detachAll" in main, "Review Focus 3 — reload must clear the old symbol"
+            for mod in ("primitives/trendline.js", "primitives/hline.js", "toolbar.js"):
+                r = await c.get(f"/static/chart/{mod}")
+                assert r.status == 200, mod
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_chart_page_has_the_left_rail():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            body = await (await c.get("/chart")).text()
+            for tool in ("cursor", "trendline", "hline"):
+                assert f'data-tool="{tool}"' in body, tool
+
+    asyncio.run(go())
+    db.close()
