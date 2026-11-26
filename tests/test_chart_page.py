@@ -1,6 +1,7 @@
 import asyncio
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
+from yarl import URL
 
 from break_signal.config import Config, Watch
 from break_signal.journal import web as WEB
@@ -49,19 +50,61 @@ def test_modules_are_served_as_javascript(path):
             r = await c.get(path)
             assert r.status == 200, path
             assert "javascript" in r.headers.get("Content-Type", "")
+            # the page revalidates; its modules must too, or a release ships new
+            # HTML against stale JS
+            assert "no-cache" in r.headers.get("Cache-Control", ""), path
             assert "export" in await r.text()
 
     asyncio.run(go())
     db.close()
 
 
-def test_static_route_does_not_escape_the_static_dir():
+def test_served_modules_keep_the_v5_and_units_contract():
+    """Source-text guards on the served bytes — there is no JS test harness here."""
     app, db = _app()
 
     async def go():
         async with TestClient(TestServer(app)) as c:
-            r = await c.get("/static/../../config.py")
-            assert r.status in (403, 404)
+            async def text(path):
+                r = await c.get(path)
+                assert r.status == 200, path
+                return await r.text()
+
+            # v5 builds every series through addSeries(); the v4 helpers are gone
+            panes = await text("/static/chart/panes.js")
+            assert "addSeries(" in panes
+            for dead in ("addCandlestickSeries", "addLineSeries", "addHistogramSeries", ".setMarkers("):
+                assert dead not in panes, dead
+
+            # candle and indicator times arrive in SECONDS — never divide them
+            main = await text("/static/chart/main.js")
+            for div in ("/1000", "/ 1000"):
+                assert div not in main, div
+
+            # priceDecimals mirrors Python price_decimals, piecewise band included
+            fmt = await text("/static/chart/format.js")
+            assert "0.001" in fmt
+
+    asyncio.run(go())
+    db.close()
+
+
+@pytest.mark.parametrize("path", [
+    # pre-encoded so the dots survive the client: a plain "/static/../../config.py"
+    # is normalised to "/config.py" before it is ever sent, and proves nothing.
+    "/static/%2e%2e/%2e%2e/config.py",
+    "/static/..%2f..%2fconfig.py",
+    "/static/chart/%2e%2e/%2e%2e/%2e%2e/config.py",
+])
+def test_static_route_does_not_escape_the_static_dir(path):
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.get(URL(path, encoded=True))
+            assert r.status in (403, 404), f"{path} -> {r.status}"
+            # nothing from outside STATIC may come back, whatever the status
+            assert "WebCfg" not in await r.text()   # a class only config.py defines
 
     asyncio.run(go())
     db.close()

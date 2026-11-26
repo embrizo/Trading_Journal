@@ -201,6 +201,16 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
     # /chart's ES modules, served as-is (no build step). show_index and
     # follow_symlinks stay off so nothing outside STATIC is reachable.
     app.router.add_static("/static/", STATIC, show_index=False, follow_symlinks=False)
+
+    async def static_no_cache(request, response):
+        # add_static sends only ETag/Last-Modified, which lets a browser cache a
+        # module heuristically: after a release /chart would revalidate while its
+        # JS silently did not, loading the new page against stale modules. Same
+        # revalidate rule as `index` and `chart_page`, applied to their assets.
+        if request.path.startswith("/static/"):
+            response.headers.setdefault("Cache-Control", "no-cache")
+
+    app.on_response_prepare.append(static_no_cache)
     if cfg.web.write_token:
         app.router.add_post("/api/do", _make_write_handler(cfg, tools, respond))
         app.router.add_post("/api/watchlist", _make_watchlist_handler(cfg, db, respond))
