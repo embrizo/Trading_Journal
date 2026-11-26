@@ -163,6 +163,21 @@ CREATE TABLE IF NOT EXISTS price_alerts (
     created_ts    INTEGER NOT NULL,
     triggered_ts  INTEGER
 );
+
+-- Chart drawings (trendlines, levels, boxes, fibs, notes) made on /chart. Page
+-- state, not journal records: scoped to (symbol, tf), no rule checks, no link
+-- to trades. `measure` is transient and deliberately not storable.
+CREATE TABLE IF NOT EXISTS drawings (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    symbol     TEXT NOT NULL,
+    tf         TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('trendline','hline','ray','rect','fib','text')),
+    points     TEXT NOT NULL,
+    style      TEXT,
+    created_ts INTEGER NOT NULL,
+    updated_ts INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_drawings_sym ON drawings(symbol, tf);
 """
 # NB: idx_memories_key is created by _migrate_v2 (fresh DBs run it too), not here —
 # on a v1 file the column does not exist yet when this script runs.
@@ -356,6 +371,52 @@ class JournalDB:
     def alerts_active(self) -> list[dict]:
         return [dict(r) for r in self.conn.execute(
             "SELECT * FROM price_alerts WHERE active=1")]
+
+    # ── chart drawings ──────────────────────────────────────────────────
+    def drawing_add(self, symbol: str, tf: str, kind: str, points: list[dict],
+                    style: dict | None = None) -> int:
+        ts = now_ms()
+        cur = self.conn.execute(
+            "INSERT INTO drawings(symbol, tf, kind, points, style, created_ts, updated_ts) "
+            "VALUES (?,?,?,?,?,?,?)",
+            (symbol, tf, kind, json.dumps(points),
+             json.dumps(style) if style is not None else None, ts, ts))
+        self.conn.commit()
+        return int(cur.lastrowid)
+
+    def drawing_update(self, drawing_id: int, points: list[dict] | None = None,
+                       style: dict | None = None) -> bool:
+        sets, args = ["updated_ts=?"], [now_ms()]
+        if points is not None:
+            sets.append("points=?")
+            args.append(json.dumps(points))
+        if style is not None:
+            sets.append("style=?")
+            args.append(json.dumps(style))
+        cur = self.conn.execute(
+            f"UPDATE drawings SET {', '.join(sets)} WHERE id=?", (*args, drawing_id))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def drawing_remove(self, drawing_id: int) -> bool:
+        cur = self.conn.execute("DELETE FROM drawings WHERE id=?", (drawing_id,))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def drawings_for(self, symbol: str, tf: str) -> list[dict]:
+        out = []
+        for r in self.conn.execute(
+                "SELECT * FROM drawings WHERE symbol=? AND tf=? ORDER BY id", (symbol, tf)):
+            d = dict(r)
+            d["points"] = json.loads(d["points"])
+            d["style"] = json.loads(d["style"]) if d["style"] is not None else None
+            out.append(d)
+        return out
+
+    def drawings_clear(self, symbol: str, tf: str) -> int:
+        cur = self.conn.execute("DELETE FROM drawings WHERE symbol=? AND tf=?", (symbol, tf))
+        self.conn.commit()
+        return cur.rowcount
 
     # ── signals ─────────────────────────────────────────────────────────
     def insert_signal(self, sig: Any, source: str = "live", candle_ts: int | None = None) -> int:
