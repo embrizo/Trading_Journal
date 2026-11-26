@@ -32,6 +32,21 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
 
+_PARAM_FIELDS = ("pivot_len", "pivot_len_fine", "max_pivots", "max_age", "look_max", "min_bars",
+                 "min_touches", "max_violations", "atr_valid", "atr_touch", "max_dist", "max_lines",
+                 "atr_break", "vol_mult", "body_min")
+
+
+def _params_dict(params: Any) -> dict:
+    """The engine params the chart's badge shows (same numbers as the Pine badge)."""
+    return {k: getattr(params, k) for k in _PARAM_FIELDS}
+
+
+def _chart_rest(exchange: str):
+    """The exchange REST client for /api/chart; module-level so tests can substitute it."""
+    from ..data import rest as data_rest
+    return data_rest(exchange)
+
 
 def build_app(cfg: "Config", db: JournalDB, notifiers: list[Any], tools: Tools | None = None,
               feed: Any | None = None):
@@ -92,6 +107,8 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
             "aliases": cfg.journal.symbol_aliases,
             "db_symbols": db_syms,
             "writes": bool(cfg.web.write_token),   # the page hides its command bar without this
+            "params": _params_dict(tools.params),
+            "exchange": cfg.exchange,
             "help": HELP,
         })
 
@@ -125,14 +142,13 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
         bars = min(_int(req, "bars", 300), 1000)
         try:
             import aiohttp
-            from ..data import rest as data_rest
             async with aiohttp.ClientSession() as session:
-                candles = await data_rest(cfg.exchange).fetch_candles(session, symbol, tf, bars)
+                candles = await _chart_rest(cfg.exchange).fetch_candles(session, symbol, tf, bars)
         except Exception as e:  # noqa: BLE001
             return respond({"symbol": symbol, "tf": tf,
                             "error": f"{cfg.exchange.upper()} fetch failed: {e.__class__.__name__}: {e}"},
                            status=502)
-        from .tools import snapshot_from_candles
+        from .tools import indicator_series, snapshot_from_candles
         snap = snapshot_from_candles(symbol, tf, candles, tools.params)
         ohlc = [{"time": int(candles.ts[i]) // 1000, "open": float(candles.open[i]), "high": float(candles.high[i]),
                  "low": float(candles.low[i]), "close": float(candles.close[i]), "volume": float(candles.volume[i])}
@@ -141,7 +157,9 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
         signals = [s.to_dict() for s in db.list_signals(symbol=symbol, tf=tf, since=first_ts, limit=500)]
         trades = [trade_dict(t) for t in db.list_trades(symbol=symbol, tf=tf, since=first_ts)]
         return respond({"symbol": symbol, "tf": tf, "candles": ohlc, "snapshot": snap,
-                        "signals": signals, "trades": trades})
+                        "signals": signals, "trades": trades,
+                        "indicators": indicator_series(candles),
+                        "params": _params_dict(tools.params)})
 
     async def api_watchlist(_req):
         """The editable live-price list: symbols, their cached prices, and alerts."""

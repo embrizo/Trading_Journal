@@ -120,6 +120,9 @@ _BAR_SECONDS = {
 
 
 def bar_seconds(bar: str) -> int:
-    if bar not in _BAR_SECONDS:
+    # OKX spells hour/day/week bars upper-case ("1H") but minute bars lower-case
+    # ("15m"); accept "1h"/"1d" too, since the chart page offers those.
+    key = bar if bar in _BAR_SECONDS else bar.upper()
+    if key not in _BAR_SECONDS:
         raise ValueError(f"Unknown OKX bar '{bar}'")
-    return _BAR_SECONDS[bar]
+    return _BAR_SECONDS[key]
