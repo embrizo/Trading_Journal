@@ -248,8 +248,17 @@ def test_read_only_mode_is_declared_to_the_page():
             assert (await (await c.get("/api/config")).json())["writes"] is False
             tb = await (await c.get("/static/chart/toolbar.js")).text()
             assert "canWrite" in tb
+            assert "read-only — set web.write_token" in tb
             store = await (await c.get("/static/chart/drawings.js")).text()
             assert "readOnly" in store
+            # the flag must actually guard the write paths, not merely exist
+            for fn in ("add", "update", "remove"):
+                assert f"async {fn}(" in store
+            for sig in ("async add(", "async update(", "async remove("):
+                body = store.split(sig, 1)[1].split("{", 1)[1][:80]
+                assert "if (this.readOnly) return false;" in body, sig
+            # one drawing's writes are serialised
+            assert "_chain" in store
             # drawings must still be fetched for display when writes are off
             assert (await c.get("/api/drawings?symbol=PEPE-USDT-SWAP&tf=1H")).status == 200
 

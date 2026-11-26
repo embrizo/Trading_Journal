@@ -153,31 +153,44 @@ export class DrawingStore {
     const p = this.byId(id);
     if (!p) return null;
     const body = { action: 'update', id: p.id, points: points || p.toJSON().points };
+    if (!p._pending) { p._pending = 0; p._saved = p.style; }   // style the table last confirmed
     // The table replaces `style` wholesale, so send the merged object — a colour
-    // change must not drop a note's text. Applied at once, so two quick changes
-    // each merge onto the other, and rolled back if the write fails.
-    const before = p.style;
+    // change must not drop a note's text. Applied locally at once, so quick
+    // changes merge onto each other.
     if (style) {
-      body.style = { ...before, ...style };
+      body.style = { ...p.style, ...style };
       p.style = body.style;
       p.requestUpdate();
     }
-    try {
-      await postJSON(API, body);
-    } catch (e) {
-      if (style && p.style === body.style) {
-        p.style = before;
-        p.requestUpdate();
+    p._pending += 1;
+    // One drawing's writes are serialised: each POST starts after the previous one
+    // settled, so they reach the table in call order and a later (superset) style
+    // can never be overwritten by an earlier one landing last.
+    const run = async () => {
+      try {
+        await postJSON(API, body);
+        if (body.style) p._saved = body.style;
+        return p;
+      } finally {
+        p._pending -= 1;
+        // Once the queue drains the canvas shows exactly what the table holds,
+        // whichever of the overlapping writes failed.
+        if (p._pending === 0 && p.style !== p._saved) {
+          p.style = p._saved;
+          p.requestUpdate();
+        }
       }
-      throw e;
-    }
-    return p;
+    };
+    const next = (p._chain || Promise.resolve()).then(run);
+    p._chain = next.catch(() => {});
+    return next;
   }
 
   async remove(id) {
     if (this.readOnly) return false;
     const p = this.byId(id);
     if (!p) return false;
+    await (p._chain || Promise.resolve());   // after any in-flight update of this row
     await postJSON(API, { action: 'remove', id: p.id });
     this.discard(p);
     return true;
