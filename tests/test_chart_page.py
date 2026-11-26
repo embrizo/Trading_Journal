@@ -235,3 +235,35 @@ def test_fib_levels_and_measure_is_transient():
 
     asyncio.run(go())
     db.close()
+
+
+def test_read_only_mode_is_declared_to_the_page():
+    cfg = Config(watches=[Watch(symbol="PEPE-USDT-SWAP", timeframe="1H")],
+                 web={"enabled": True, "write_token": ""})
+    db = JournalDB(":memory:")
+    app = WEB.build_app(cfg, db, [], Tools(db, cfg))
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            assert (await (await c.get("/api/config")).json())["writes"] is False
+            tb = await (await c.get("/static/chart/toolbar.js")).text()
+            assert "canWrite" in tb
+            store = await (await c.get("/static/chart/drawings.js")).text()
+            assert "readOnly" in store
+            # drawings must still be fetched for display when writes are off
+            assert (await c.get("/api/drawings?symbol=PEPE-USDT-SWAP&tf=1H")).status == 200
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_keyboard_shortcuts_documented_on_the_page():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            main = await (await c.get("/static/chart/main.js")).text()
+            assert "Delete" in main and "Escape" in main
+
+    asyncio.run(go())
+    db.close()

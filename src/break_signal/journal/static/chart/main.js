@@ -107,6 +107,41 @@ async function loadDrawings(symbol, tf) {
   }
 }
 
+const SWATCHES = ['#e9c46a', '#4cc9f0', '#2a9d8f', '#e76f51', '#a78bfa', '#d7dae0'];
+const WIDTHS = [1, 2, 3];
+
+/** The colour / width picker: visible while a saved drawing is selected and
+ *  writes are on, and it writes through `store.update(id, null, style)`. */
+function syncPicker() {
+  const el = $('#style');
+  const store = state.drawings;
+  const sel = store && store.selected;
+  const show = !!sel && sel.id != null && !store.readOnly;
+  el.classList.toggle('show', show);
+  if (!show) return;
+  const cur = sel.color().toLowerCase();
+  const w = sel.lineWidth();
+  el.innerHTML = SWATCHES.map(c =>
+    `<button class="sw${c === cur ? ' on' : ''}" data-color="${c}" style="background:${c}" title="colour"></button>`).join('')
+    + WIDTHS.map(n =>
+    `<button class="wd${n === w ? ' on' : ''}" data-width="${n}" title="width ${n}"><i style="height:${n}px"></i></button>`).join('');
+}
+
+function attachStylePicker() {
+  $('#style').addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    const sel = state.drawings.selected;
+    if (!b || !sel || sel.id == null) return;
+    const style = b.dataset.color ? { color: b.dataset.color } : { width: Number(b.dataset.width) };
+    try {
+      await state.drawings.update(sel.id, null, style);
+    } catch (err) {
+      setStatus(`style not saved: ${err.message}`, true);
+    }
+    syncPicker();
+  });
+}
+
 /** The drawing pointer state machine over the price pane.
  *
  * With a tool chosen, the first press starts a draft the pointer previews, and
@@ -191,6 +226,8 @@ function attachDrawTools(el) {
    * needs no change here.
    */
   function place(p) {
+    // The ruler is the one tool that never writes, so it works read-only too.
+    if (store.readOnly && tool !== 'measure') return;
     const pt = store.pointAt(p.x, p.y);
     if (!pt) return;                       // off scale: this press places nothing
     if (!draft) {
@@ -244,7 +281,9 @@ function attachDrawTools(el) {
     if (tool !== 'cursor') { place(p); return; }
     const hit = store.at(p.x, p.y);
     store.select(hit);
+    syncPicker();
     if (!hit) return;                      // empty space: leave the pan to the chart
+    if (store.readOnly) return;            // selectable, but never movable: a drag would write
     const last = store.pointAt(p.x, p.y);
     if (!last) return;
     drag = { prim: hit, handle: hit.hitHandle(p.x, p.y), last, before: anchorsOf(hit) };
@@ -277,14 +316,25 @@ function attachDrawTools(el) {
   });
   el.addEventListener('pointercancel', () => { if (drag) endDrag(); });
 
+  // Shortcuts. Escape abandons a drawing in progress and returns to the cursor
+  // (or, already there, just deselects); Delete / Backspace removes the selection.
   window.addEventListener('keydown', (e) => {
-    if (e.key !== 'Delete' && e.key !== 'Backspace') return;
     const t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if (e.key === 'Escape') {
+      cancelDraft();
+      dropRuler();
+      state.toolbar.set('cursor');
+      store.select(null);
+      syncPicker();
+      return;
+    }
+    if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+    if (store.readOnly) return;
     const sel = store.selected;
     if (!sel || sel.id == null) return;
     e.preventDefault();
-    store.remove(sel.id).catch(fail);
+    store.remove(sel.id).then(syncPicker, fail);
   });
 
   function setTool(next) {
@@ -324,6 +374,7 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     // Drop the previous instrument's drawings before the new ones load, so no
     // drag can ever write one symbol's drawing onto another's row.
     state.drawings.detachAll();
+    syncPicker();
     state.markers.setMarkers(buildMarkers(d.signals, d.trades));
     state.legend.setCandles(d.candles);
     // Badge: the engine params in the engine's own order, like the Pine badge.
@@ -339,6 +390,7 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     for (const s of [state.price, state.volume, state.volMa, state.rsi, state.rsiMa]) s.setData([]);
     clearLines();
     state.drawings.detachAll();
+    syncPicker();
     state.markers.setMarkers([]);
     state.legend.setCandles([]);
     setStatus(`chart unavailable: ${e.message}`, true);
@@ -354,15 +406,18 @@ export async function boot() {
                                 els: { ohlc: $('#ohlc'), badge: $('#badge') } });
   // Drawings: the store attaches primitives to the candlestick series, the rail
   // picks the tool and the pointer handlers turn gestures into anchors.
-  state.drawings = new DrawingStore({ chart: state.chart, series: state.price });
-  const tools = attachDrawTools($('#chart'));
-  state.toolbar = attachToolbar($('#rail'), { onTool: (t) => tools.setTool(t) });
-
+  // Config first: whether writes are on decides how the rail and the store behave.
+  // If it cannot be read, assume read-only — the safe side.
   try {
     state.cfg = await getJSON('/api/config');
   } catch (e) {
     setStatus(`config unavailable: ${e.message}`, true);
   }
+  const canWrite = !!state.cfg.writes;
+  state.drawings = new DrawingStore({ chart: state.chart, series: state.price, readOnly: !canWrite });
+  const tools = attachDrawTools($('#chart'));
+  state.toolbar = attachToolbar($('#rail'), { onTool: (t) => tools.setTool(t), canWrite });
+  attachStylePicker();
   const syms = symbolSuggestions(state.cfg);
   $('#symbol-list').innerHTML = syms.map(s => `<option value="${esc(s)}">`).join('');
 

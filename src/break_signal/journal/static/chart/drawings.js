@@ -23,11 +23,14 @@ export const KINDS = {
 };
 
 export class DrawingStore {
-  constructor({ chart, series }) {
+  constructor({ chart, series, readOnly = false }) {
     this.chart = chart;
     this.series = series;
     this.items = new Map();     // row id, or a draft key until saved → primitive
     this.selected = null;
+    // Writes are off (no web.write_token): add/update/remove become no-ops that
+    // return false, so no request is ever attempted. Reads (load) are unaffected.
+    this.readOnly = !!readOnly;
     this.symbol = '';
     this.tf = '';
     this._drafts = 0;
@@ -112,6 +115,7 @@ export class DrawingStore {
   /** Persist a draft and re-key it under its row id. On failure the draft leaves
    *  the chart, so nothing stays visible that the table does not hold. */
   async commit(p) {
+    if (this.readOnly) { this.discard(p); return false; }
     const mine = this._gen;
     let d;
     try {
@@ -137,6 +141,7 @@ export class DrawingStore {
 
   /** Draw and save in one step — a one-anchor drawing is finished on the press. */
   async add(kind, points, style) {
+    if (this.readOnly) return false;
     return this.commit(this.draft(kind, points, style));
   }
 
@@ -144,18 +149,33 @@ export class DrawingStore {
    *  a drag must not be one POST per pixel. `points` defaults to where the
    *  primitive now is. */
   async update(id, points, style) {
+    if (this.readOnly) return false;
     const p = this.byId(id);
     if (!p) return null;
     const body = { action: 'update', id: p.id, points: points || p.toJSON().points };
+    // The table replaces `style` wholesale, so send the merged object — a colour
+    // change must not drop a note's text. Applied at once, so two quick changes
+    // each merge onto the other, and rolled back if the write fails.
+    const before = p.style;
     if (style) {
-      body.style = style;
-      p.style = { ...p.style, ...style };
+      body.style = { ...before, ...style };
+      p.style = body.style;
+      p.requestUpdate();
     }
-    await postJSON(API, body);
+    try {
+      await postJSON(API, body);
+    } catch (e) {
+      if (style && p.style === body.style) {
+        p.style = before;
+        p.requestUpdate();
+      }
+      throw e;
+    }
     return p;
   }
 
   async remove(id) {
+    if (this.readOnly) return false;
     const p = this.byId(id);
     if (!p) return false;
     await postJSON(API, { action: 'remove', id: p.id });
