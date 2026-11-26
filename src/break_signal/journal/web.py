@@ -176,7 +176,8 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
 
     async def api_drawings(req):
         """What was drawn on /chart for one (symbol, tf). Read-only, no token."""
-        symbol = req.query.get("symbol", "").strip().upper()
+        symbol = req.query.get("symbol", "").strip()
+        symbol = tools._sym(symbol) if symbol else ""
         tf = req.query.get("tf", "").strip()
         if not symbol or not tf:
             return respond({"error": "symbol and tf required"}, status=400)
@@ -194,7 +195,7 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
         app.router.add_post("/api/do", _make_write_handler(cfg, tools, respond))
         app.router.add_post("/api/watchlist", _make_watchlist_handler(cfg, db, respond))
         app.router.add_post("/api/alerts", _make_alerts_handler(cfg, db, respond))
-        app.router.add_post("/api/drawings", _make_drawings_handler(cfg, db, respond))
+        app.router.add_post("/api/drawings", _make_drawings_handler(cfg, db, tools, respond))
         log.info("web: writes enabled at /api/do, /api/watchlist, /api/alerts, /api/drawings "
                  "(token required)")
 
@@ -405,7 +406,7 @@ def _check_points(points: Any) -> list[dict]:
     return points
 
 
-def _make_drawings_handler(cfg: "Config", db: JournalDB, respond):
+def _make_drawings_handler(cfg: "Config", db: JournalDB, tools: Tools, respond):
     """POST /api/drawings — add / update / remove / clear chart drawings (token).
 
     Drawings are page state, not journal records, so this talks to the DB directly
@@ -426,8 +427,11 @@ def _make_drawings_handler(cfg: "Config", db: JournalDB, respond):
         extra: dict[str, Any] = {}
         try:
             if action in ("add", "clear"):
-                symbol = str(body.get("symbol", "")).strip().upper()
-                tf = str(body.get("tf", "")).strip()
+                raw_sym, raw_tf = body.get("symbol", ""), body.get("tf", "")
+                if not isinstance(raw_sym, str) or not isinstance(raw_tf, str):
+                    return respond({"error": "symbol and tf must be strings"}, status=400)
+                symbol = tools._sym(raw_sym.strip()) if raw_sym.strip() else ""
+                tf = raw_tf.strip()
                 if not symbol:
                     return respond({"error": "symbol required"}, status=400)
                 if not tf:

@@ -85,6 +85,10 @@ def test_route_absent_when_writes_are_off():
       "points": [{"ts": 1, "price": 2}]}, "kind"),
     ({"action": "add", "symbol": "PEPE-USDT-SWAP", "tf": "1H", "kind": "hline", "points": []}, "points"),
     ({"action": "sideways"}, "action"),
+    ({"action": "add", "symbol": None, "tf": "1H", "kind": "hline",
+      "points": [{"ts": 1, "price": 2}]}, "symbol"),
+    ({"action": "add", "symbol": "PEPE-USDT-SWAP", "tf": None, "kind": "hline",
+      "points": [{"ts": 1, "price": 2}]}, "tf"),
     ({"action": "update", "id": 1}, "points"),
 ])
 def test_bad_requests_are_400_not_500(body, field):
@@ -108,4 +112,27 @@ def test_tools_drawings_resolves_aliases():
     db.drawing_add("PEPE-USDT-SWAP", "1H", "fib", PTS)
     out = tools.drawings("PEPE", "1H")
     assert out["n"] == 1 and out["symbol"] == "PEPE-USDT-SWAP"
+    db.close()
+
+
+def test_alias_symbol_is_stored_canonical_and_visible_everywhere():
+    cfg = Config(watches=[Watch(symbol="PEPE-USDT-SWAP", timeframe="1H")],
+                 web={"enabled": True, "write_token": TOKEN},
+                 journal={"symbol_aliases": {"PEPE": "PEPE-USDT-SWAP"}})
+    db = JournalDB(":memory:")
+    tools = Tools(db, cfg)
+    app = WEB.build_app(cfg, db, [], tools)
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.post("/api/drawings", json={"action": "add", "symbol": "pepe", "tf": "1H",
+                                                    "kind": "hline", "points": [{"ts": 1, "price": 2}]},
+                             headers={"X-Journal-Token": TOKEN})
+            assert r.status == 200
+            for sym in ("PEPE", "pepe", "PEPE-USDT-SWAP"):
+                d = await (await c.get(f"/api/drawings?symbol={sym}&tf=1H")).json()
+                assert d["symbol"] == "PEPE-USDT-SWAP" and len(d["drawings"]) == 1
+            assert tools.drawings("PEPE", "1H")["n"] == 1
+
+    asyncio.run(go())
     db.close()
