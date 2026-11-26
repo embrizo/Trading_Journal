@@ -14,6 +14,16 @@ export function priceDecimals(price) {
   return Math.max(2, Math.min(12, digits - exp));
 }
 
+/** Epoch milliseconds to epoch seconds (Lightweight Charts' time unit).
+ *
+ * /api/chart deliberately mixes units: candle and indicator `time` are already
+ * seconds, but snapshot line anchors, signal `candle_ts` and trade `opened_ts` /
+ * `closed_ts` are milliseconds. Every ms field goes through here; nothing else divides.
+ */
+export function msToSec(ms) {
+  return ms / 1000;
+}
+
 /** `x` to `d` decimals; en-dash for null/undefined, strings pass through. */
 export function fmt(x, d = 2) {
   if (x == null) return '–';

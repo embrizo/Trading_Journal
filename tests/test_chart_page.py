@@ -40,7 +40,7 @@ def test_chart_page_served_and_pinned_to_v5():
 
 @pytest.mark.parametrize("path", [
     "/static/chart/api.js", "/static/chart/format.js",
-    "/static/chart/panes.js", "/static/chart/main.js",
+    "/static/chart/panes.js", "/static/chart/main.js", "/static/chart/legend.js",
 ])
 def test_modules_are_served_as_javascript(path):
     app, db = _app()
@@ -80,6 +80,10 @@ def test_served_modules_keep_the_v5_and_units_contract():
             main = await text("/static/chart/main.js")
             for div in ("/1000", "/ 1000"):
                 assert div not in main, div
+            # ...while the millisecond fields cross the unit boundary in one named place
+            assert "msToSec" in main
+            fmt_js = await text("/static/chart/format.js")
+            assert "export function msToSec" in fmt_js
 
             # priceDecimals mirrors Python price_decimals, piecewise band included
             fmt = await text("/static/chart/format.js")
@@ -124,6 +128,25 @@ def test_page_builds_three_panes_with_rsi_bands():
             main = await (await c.get("/static/chart/main.js")).text()
             for key in ("rsi14", "rsi_sma14", "vol_sma20"):
                 assert key in main, f"{key} must be consumed by the page"
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_legend_and_overlays_are_wired():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            leg = await (await c.get("/static/chart/legend.js")).text()
+            assert "subscribeCrosshairMove" in leg
+            assert "seriesData" in leg
+            main = await (await c.get("/static/chart/main.js")).text()
+            # engine lines + stored markers, as the dashboard already draws them
+            assert "snapshot" in main and "createSeriesMarkers" in main
+            assert "setMarkers" in main
+            assert "anchor_ts" in main and "last_ts" in main
+            assert "params" in main, "indicator badge reads /api/chart params"
 
     asyncio.run(go())
     db.close()

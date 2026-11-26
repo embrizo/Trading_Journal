@@ -37,6 +37,13 @@
   #rail { position:absolute; inset:44px auto 0 0; width:48px; border-right:1px solid var(--line);
           background:var(--bg); z-index:1 }
   #chart { position:absolute; inset:44px 0 0 48px }
+
+  /* OHLC legend + indicator badge, floating over the top-left of the price pane */
+  #legend { position:absolute; left:56px; top:50px; z-index:3; pointer-events:none;
+            font-size:12px; font-variant-numeric:tabular-nums }
+  #legend .k { color:var(--muted); margin-right:3px }
+  #legend .v { margin-right:10px }
+  #badge { color:var(--muted); margin-top:2px }
 </style>
 </head>
 <body>
@@ -57,6 +64,7 @@
 </div>
 <div id="rail"></div>
 <div id="chart"></div>
+<div id="legend"><div id="ohlc"></div><div id="badge"></div></div>
 <script type="module" src="/static/chart/main.js"></script>
 </body>
 </html>
