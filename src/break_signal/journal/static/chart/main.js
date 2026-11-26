@@ -162,22 +162,37 @@ function attachDrawTools(el) {
     }
   }
 
-  /** A press with a tool chosen: start the drawing, or finish a click-click one. */
+  /** Carry every anchor the pointer has not fixed yet to `pt` — the live preview. */
+  function preview(pt) {
+    if (!draft) return;
+    for (let i = draft.placed; i < draft.prim.points.length; i++) draft.prim.movePoint(i, pt);
+  }
+
+  /** A press — or the release of a press-drag — with a tool chosen: fix the next
+   *  anchor where the pointer is, and commit once the kind has all of them.
+   *
+   * One anchor per press, for a kind of any arity: a level is finished by its
+   * first press, a trendline by its second, and a three-anchor kind Task 8 adds
+   * needs no change here.
+   */
   function place(p) {
     const pt = store.pointAt(p.x, p.y);
-    if (draft) {
-      // The second click is where the anchor lands, not merely where the preview
-      // happened to stop: a click-click with no mouse travel between the two
-      // presses would otherwise commit both anchors on the same spot.
-      if (pt) draft.prim.movePoint(draft.prim.points.length - 1, pt);
-      commitDraft();
-      return;
+    if (!pt) return;                       // off scale: this press places nothing
+    if (!draft) {
+      const need = store.anchors(tool);
+      if (!need) return;
+      // Every anchor starts stacked on the press; the pointer then carries the
+      // ones it has not fixed yet.
+      draft = { prim: store.draft(tool, Array.from({ length: need }, () => ({ ...pt }))),
+                from: p, placed: 0 };
     }
-    const need = store.anchors(tool);
-    if (!need || !pt) return;
-    // Every anchor starts on the press; the pointer then moves the last one.
-    draft = { prim: store.draft(tool, Array.from({ length: need }, () => ({ ...pt }))), from: p };
-    if (need === 1) commitDraft();
+    // The press is where the anchor lands, not merely where the preview happened
+    // to stop: a click-click with no mouse travel between the presses would
+    // otherwise leave two anchors stacked on one spot.
+    preview(pt);
+    draft.placed += 1;
+    draft.from = p;
+    if (draft.placed >= draft.prim.points.length) commitDraft();
   }
 
   async function endDrag() {
@@ -216,7 +231,7 @@ function attachDrawTools(el) {
     const p = at(e);
     const pt = store.pointAt(p.x, p.y);
     if (!pt) return;
-    if (draft) { draft.prim.movePoint(draft.prim.points.length - 1, pt); return; }
+    if (draft) { preview(pt); return; }
     if (!drag) return;
     if (drag.handle >= 0) drag.prim.movePoint(drag.handle, pt);
     else drag.prim.moveBy(pt.ts - drag.last.ts, pt.price - drag.last.price);
@@ -225,10 +240,10 @@ function attachDrawTools(el) {
 
   el.addEventListener('pointerup', (e) => {
     if (drag) { endDrag(); return; }
-    // A press-drag-release draws in one gesture; a press that did not travel is
-    // the first of two clicks, so the draft waits for the second.
+    // A press-drag-release fixes the next anchor in one gesture; a press that did
+    // not travel leaves it to the following press, so a click-click also works.
     const p = at(e);
-    if (draft && Math.hypot(p.x - draft.from.x, p.y - draft.from.y) > 4) commitDraft();
+    if (draft && Math.hypot(p.x - draft.from.x, p.y - draft.from.y) > 4) place(p);
   });
   el.addEventListener('pointercancel', () => { if (drag) endDrag(); });
 

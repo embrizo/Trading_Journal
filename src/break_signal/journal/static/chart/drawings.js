@@ -25,6 +25,9 @@ export class DrawingStore {
     this.symbol = '';
     this.tf = '';
     this._drafts = 0;
+    // Bumped by every load. Anything that awaits captures it and checks it
+    // afterwards, so work started for one instrument can never land on another.
+    this._gen = 0;
   }
 
   /** Detach every primitive from the series and forget it.
@@ -43,27 +46,20 @@ export class DrawingStore {
    *  `symbol` must be the canonical one /api/chart resolved, since that is what
    *  the table is keyed by. */
   async load(symbol, tf) {
+    const mine = ++this._gen;
     this.detachAll();
     this.symbol = symbol || '';
     this.tf = tf || '';
     if (!this.symbol || !this.tf) return 0;
     const q = new URLSearchParams({ symbol: this.symbol, tf: this.tf });
     const d = await getJSON(`${API}?${q}`);
+    // A later load started while this fetch was in flight — two timeframe clicks
+    // in a row, say. Its detachAll already cleared the chart and its rows are the
+    // ones on screen, so adopting these would hang a second instrument's drawings
+    // beside them, which is the invariant detachAll exists to hold.
+    if (this._gen !== mine) return 0;
     for (const row of d.drawings || []) this._adopt(row);
     return this.items.size;
-  }
-
-  /** Put a primitive on the series and ask the chart to repaint.
-   *
-   * attachPrimitive on its own does not schedule a frame in v5.3.0: on a fresh
-   * page the chart is still settling and repaints anyway, but after a symbol or
-   * timeframe switch nothing else is pending, so the adopted drawings would
-   * stay invisible until the next crosshair move.
-   */
-  _attach(p) {
-    this.series.attachPrimitive(p);
-    p.requestUpdate();
-    return p;
   }
 
   /** Attach one stored row. A kind this build does not draw is skipped rather
@@ -74,7 +70,8 @@ export class DrawingStore {
     const p = new Cls({ points: row.points, style: row.style });
     p.id = row.id;
     this.items.set(row.id, p);
-    return this._attach(p);
+    this.series.attachPrimitive(p);
+    return p;
   }
 
   byId(id) {
@@ -94,7 +91,8 @@ export class DrawingStore {
     this._drafts += 1;
     p.draftKey = `draft-${this._drafts}`;
     this.items.set(p.draftKey, p);
-    return this._attach(p);
+    this.series.attachPrimitive(p);
+    return p;
   }
 
   /** Take a primitive off the chart (and out of the map) without a write. */
@@ -108,12 +106,22 @@ export class DrawingStore {
   /** Persist a draft and re-key it under its row id. On failure the draft leaves
    *  the chart, so nothing stays visible that the table does not hold. */
   async commit(p) {
+    const mine = this._gen;
     let d;
     try {
       d = await postJSON(API, { action: 'add', symbol: this.symbol, tf: this.tf, ...p.toJSON() });
     } catch (e) {
       this.discard(p);
       throw e;
+    }
+    // The instrument changed while the row was being written. detachAll has
+    // already dropped this draft; re-keying it would leave a detached orphan of
+    // the old symbol in the new one's map, which all() would keep reporting. The
+    // row itself is right — the body was built before the await, off the old
+    // symbol — so it is simply left for that instrument's next load to adopt.
+    if (this._gen !== mine) {
+      this.discard(p);
+      return p;
     }
     this.items.delete(p.draftKey);
     p.id = d.id;

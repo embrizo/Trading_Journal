@@ -163,10 +163,22 @@ def test_drawing_modules_implement_the_v5_primitive_contract():
             assert "hitTest" in base and "distanceToSegment" in base
             # Review Focus 4 — must not rely on timeToCoordinate alone
             assert "logicalToCoordinate" in base, "needs a past-the-last-bar fallback"
+            # attachPrimitive schedules no frame of its own in v5: the primitive
+            # must ask from attached(), or every drawing adopted after a symbol
+            # switch is attached and invisible — a browser-only failure nothing
+            # else here can catch. Pin the call site, not just the method name.
+            attached_body = base.split("attached({", 1)[-1].split("detached()", 1)[0]
+            assert "requestUpdate()" in attached_body, "attached() must ask for a repaint"
+            # the named ms<->s boundary; its absence means a bare *1000 crept back
+            assert "secToMs" in base, "epoch seconds leave through one named helper"
             store = await (await c.get("/static/chart/drawings.js")).text()
             assert "attachPrimitive" in store and "detachPrimitive" in store
             assert "detachAll" in store and "KINDS" in store
             assert "/api/drawings" in store
+            # Review Focus 3, the re-entrant half: two loads can overlap, so rows
+            # a fetch started for one instrument must not be adopted onto another.
+            # Pin the guard expression — load() and commit() both carry it.
+            assert store.count("this._gen !== mine") == 2, "load and commit both guard"
             main = await (await c.get("/static/chart/main.js")).text()
             assert "detachAll" in main, "Review Focus 3 — reload must clear the old symbol"
             for mod in ("primitives/trendline.js", "primitives/hline.js", "toolbar.js"):

@@ -184,6 +184,13 @@ export class DrawingPrimitive {
     this._ctx = { chart, series };
     this._requestUpdate = requestUpdate;
     this.updateAllViews();
+    // v5.3.0 gotcha, handled here once for every drawing: attachPrimitive
+    // schedules no frame of its own. On a fresh page the chart is still settling
+    // and repaints anyway, but a primitive attached to a settled chart — a row
+    // adopted after a symbol or timeframe switch, or a transient tool that never
+    // goes through the store — stays invisible until the next crosshair move.
+    // Asking from here covers series.attachPrimitive called directly too.
+    this.requestUpdate();
   }
 
   detached() {
