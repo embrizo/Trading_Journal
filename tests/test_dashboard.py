@@ -42,7 +42,9 @@ def test_page_and_api(setup):
             r = await c.get("/")
             body = await r.text()
             assert r.status == 200 and "Break Signal" in body and "lightweight-charts@5.3.0" in body
-            assert "addCandlestickSeries" not in body       # v5 removed the per-type helpers
+            for gone in ("addCandlestickSeries", "addLineSeries", "addHistogramSeries"):
+                assert gone not in body                     # v5 removed the per-type helpers
+            assert "createSeriesMarkers" in body            # v5 markers API (series.setMarkers is gone)
             # the page must revalidate, or an updated dashboard keeps serving the old UI
             assert "no-cache" in r.headers.get("Cache-Control", "")
             conf = await (await c.get("/api/config")).json()

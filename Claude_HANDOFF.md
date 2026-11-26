@@ -126,8 +126,8 @@ Full spec: [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) — algorithm (§2
 ## Quick run commands
 
 ```bash
-# All tests — numpy + pytest (+ aiohttp/websockets/mcp/anthropic for the wiring tests); 317 pass, 3 live skipped
-python -m pytest tests/ -q
+# All tests — numpy + pytest (+ aiohttp/websockets/mcp/anthropic for the wiring tests); 396 pass, 4 deselected with -m "not live" (unfiltered: 397 passed, 3 skipped; the 4 `live` tests need network)
+python -m pytest tests/ -q -m "not live"
 ANTHROPIC_API_KEY=... python -m pytest tests/evals -q      # 3 live coach evals, cost money
 
 # Journal CLI (pass each line as ONE quoted string on PowerShell)
@@ -189,6 +189,8 @@ URL will fail on push rather than diverge — repoint it with
 - **`/chart` dev environment (session 13).** Run the service from a worktree with `PYTHONPATH=src` (`python -m break_signal -c config.yaml`). OKX is DNS-blocked on the dev machine, so `exchange: binance` is the fallback. **`PEPE-USDT-SWAP` cannot be charted against Binance**: Binance lists PEPE as `1000PEPEUSDT` and `to_symbol()` does not produce that — a pre-existing gap affecting PEPE, SHIB, BONK and similar 1000x-quoted coins. The `ClientConnectorDNSError ... www.okx.com` in the log is the watchlist price feed polling OKX regardless of `exchange` — harmless.
 
 ## Next steps
+
+**Owed live check (session 13):** after deploying the v5 dashboard to the GCP VM (`docker compose up -d --build`, then a hard refresh), confirm the **equity curve panel renders** on `/`. It was only exercised with synthetic points injected from the console, because the dev journal has no closed trades; the VM does have closed trades, so the page's real `setData(equity_curve...)` path can be seen there once. Candles, trendlines and markers were verified with real data.
 
 0. **Journal + AI coach — all code done (J0–J6, 2026-09-20); Gemini backend done (commit `24aa7a5`).** **Live checks still owed:** (a) `.mcp.json` loads in a fresh Claude Code session (confirmed 2026-09-20); (b) ~~a real LLM call~~ **`/ask` done 2026-09-23**; **`/review` and the weekly narrative done 2026-09-24** on Gemini, against a scratch copy of the journal (one trade closed there so there was something to review). Only the Anthropic path (`ai.provider: anthropic`) is still untested live; (c) ~~Telegram bot~~ **mostly done 2026-09-23** — `/help` and `/trade` verified live over a real bot token; send `/stats` once to close it out; (d) OKX from a machine where it isn't blocked (403/DNS-blocked on two different machines/ISPs so far — `exchange: binance` is the working fallback); (e) Pi: `docker compose up -d --build`, open `http://<pi>:8787/`.
 0b. ~~WS idle timeout~~ — **done 2026-09-24.** `binance_ws.IDLE_TIMEOUT_S = 60` (klines push every ~250 ms) and `okx_ws.IDLE_TIMEOUT_S = 90`, the latter counted from the last message of *any* kind, pong included, so an unanswered ping can no longer keep a mute socket alive for ever. Both raise `ConnectionError` into the existing reconnect/backoff and log a warning naming the silence. 5 tests drive a fake socket that connects and then says nothing.
