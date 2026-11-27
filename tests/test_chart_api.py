@@ -76,8 +76,15 @@ def test_indicator_series_shape_and_warmup():
         assert all(isinstance(p["time"], int) for p in series), f"{key} time must be int seconds"
         assert all(p["value"] == p["value"] for p in series), f"{key} leaked NaN"
         assert all(abs(p["value"]) != float("inf") for p in series), f"{key} leaked inf"
-    # RSI needs 14 bars, its SMA another 13 on top, so the MA starts strictly later
-    assert out["rsi_sma14"][0]["time"] > out["rsi14"][0]["time"]
+    # RSI needs 14 bars and its SMA another 13 on top, so the MA starts exactly
+    # 13 bars later. Ruling 11 replaced sma(rsi14, 14) — which one NaN poisons
+    # end to end — with a hand-rolled tail average plus a re-pad, and this is the
+    # only guard on that arithmetic: a window shortened or shifted by a bar would
+    # still satisfy a bare "starts strictly later".
+    rsi_times = [p["time"] for p in out["rsi14"]]
+    assert rsi_times.index(out["rsi_sma14"][0]["time"]) == 13
+    assert len(out["rsi_sma14"]) == len(out["rsi14"]) - 13
+    assert [p["time"] for p in out["rsi_sma14"]] == rsi_times[13:]
     assert len(out["rsi14"]) < len(candles)
     assert 0.0 <= out["rsi14"][-1]["value"] <= 100.0
 

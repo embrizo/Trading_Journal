@@ -85,9 +85,14 @@ def test_served_modules_keep_the_v5_and_units_contract():
             fmt_js = await text("/static/chart/format.js")
             assert "export function msToSec" in fmt_js
 
-            # priceDecimals mirrors Python price_decimals, piecewise band included
+            # priceDecimals mirrors Python price_decimals and PEPE cannot be
+            # charted on this machine, so the client half rests on these bytes.
+            # Pin the mirror's shape, not just a four-character substring: with
+            # only `"0.001" in fmt`, flipping `? 3 : 4` to `? 4 : 3` ships green.
             fmt = await text("/static/chart/format.js")
-            assert "0.001" in fmt
+            assert "Math.floor(Math.log10(price))" in fmt
+            assert "price >= 0.001 && price < 1 ? 3 : 4" in fmt
+            assert "Math.max(2, Math.min(12, digits - exp))" in fmt
 
     asyncio.run(go())
     db.close()
@@ -252,11 +257,16 @@ def test_read_only_mode_is_declared_to_the_page():
             store = await (await c.get("/static/chart/drawings.js")).text()
             assert "readOnly" in store
             # the flag must actually guard the write paths, not merely exist
-            for fn in ("add", "update", "remove"):
+            for fn in ("add", "update", "remove", "clear", "commit"):
                 assert f"async {fn}(" in store
-            for sig in ("async add(", "async update(", "async remove("):
+            for sig in ("async add(", "async update(", "async remove(", "async clear("):
                 body = store.split(sig, 1)[1].split("{", 1)[1][:80]
                 assert "if (this.readOnly) return false;" in body, sig
+            # commit() is the live creation path — main.js calls draft() then
+            # commit() and never add() — and its guard reads differently, so the
+            # loop above would not have covered it.
+            commit = store.split("async commit(", 1)[1].split("{", 1)[1][:120]
+            assert "if (this.readOnly)" in commit and "return false;" in commit
             # one drawing's writes are serialised
             assert "_chain" in store
             # drawings must still be fetched for display when writes are off

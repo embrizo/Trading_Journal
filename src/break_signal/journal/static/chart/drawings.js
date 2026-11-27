@@ -206,7 +206,8 @@ export class DrawingStore {
 
   /** Drop every drawing on the instrument currently loaded. */
   async clear() {
-    if (!this.symbol || !this.tf) return;
+    if (this.readOnly) return false;
+    if (!this.symbol || !this.tf) return false;
     await postJSON(API, { action: 'clear', symbol: this.symbol, tf: this.tf });
     this.detachAll();
   }
