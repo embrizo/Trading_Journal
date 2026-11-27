@@ -136,3 +136,38 @@ def test_alias_symbol_is_stored_canonical_and_visible_everywhere():
 
     asyncio.run(go())
     db.close()
+
+
+def test_timeframe_is_stored_canonical_so_one_spelling_cannot_split_the_key():
+    """`tf` is the other half of the (symbol, tf) key the alias test above pins.
+
+    The rail is labelled 1h/4h/D, so a hand-typed `?tf=1h` is what a linkable
+    chart receives; without canonicalisation it stored a second, invisible set of
+    drawings that `journal_drawings(symbol, "1H")` could never see.
+    """
+    cfg = Config(watches=[Watch(symbol="SOL-USDT-SWAP", timeframe="1D")],
+                 web={"enabled": True, "write_token": TOKEN})
+    db = JournalDB(":memory:")
+    tools = Tools(db, cfg)
+    app = WEB.build_app(cfg, db, [], tools)
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.post("/api/drawings", json={"action": "add", "symbol": "sol", "tf": "1h",
+                                                    "kind": "hline", "points": [{"ts": 1, "price": 2}]},
+                             headers={"X-Journal-Token": TOKEN})
+            assert r.status == 200
+            for tf in ("1h", "1H", " 1H "):
+                d = await (await c.get(f"/api/drawings?symbol=SOL&tf={tf.strip()}")).json()
+                assert d["tf"] == "1H" and len(d["drawings"]) == 1, tf
+            # the coach's read path sees it under the canonical spelling too
+            assert tools.drawings("SOL", "1H")["n"] == 1
+            # and a timeframe nothing knows still addresses its own rows
+            await c.post("/api/drawings", json={"action": "add", "symbol": "SOL", "tf": "2W",
+                                                "kind": "hline", "points": [{"ts": 1, "price": 3}]},
+                         headers={"X-Journal-Token": TOKEN})
+            d = await (await c.get("/api/drawings?symbol=SOL&tf=2W")).json()
+            assert len(d["drawings"]) == 1
+
+    asyncio.run(go())
+    db.close()

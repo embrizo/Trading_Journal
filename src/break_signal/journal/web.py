@@ -23,6 +23,7 @@ import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..config import canon_tf
 from . import analytics, memory
 from .db import JournalDB
 from .tools import Tools, json_safe, trade_dict
@@ -41,6 +42,19 @@ _PARAM_FIELDS = ("pivot_len", "pivot_len_fine", "max_pivots", "max_age", "look_m
 def _params_dict(params: Any) -> dict:
     """The engine params the chart's badge shows (same numbers as the Pine badge)."""
     return {k: getattr(params, k) for k in _PARAM_FIELDS}
+
+
+def _canon_or_raw(tf: Any) -> str:
+    """A timeframe canonicalised for storage, or what was typed if it is unknown.
+
+    ``tf`` is half of the ``drawings`` composite key, so ``1h`` and ``1H`` must
+    not address two different rows — the same canonicalisation ``_sym`` gives the
+    other half. An unknown bar passes through unchanged rather than 400-ing: the
+    table accepts any text and a row stored under an exotic timeframe must stay
+    reachable. Only ``/api/chart``, which has to call ``bar_seconds``, rejects.
+    """
+    raw = str(tf or "").strip()
+    return canon_tf(raw) or raw
 
 
 def _chart_rest(exchange: str):
@@ -145,7 +159,15 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
     async def api_chart(req):
         """Candles + engine lines + markers for one (symbol, tf). Needs the exchange."""
         symbol = tools._sym(req.query.get("symbol", "SOL"))
-        tf = req.query.get("tf", "1D")
+        raw_tf = req.query.get("tf", "1D")
+        # snapshot_from_candles reaches bar_seconds(tf), which raises on a bar the
+        # table does not know ("1M", a typo) — and it runs outside the fetch's
+        # try/except, so without this check the page would get a 500 traceback.
+        tf = canon_tf(raw_tf)
+        if tf is None:
+            return respond({"symbol": symbol, "tf": raw_tf,
+                            "error": f"unknown timeframe '{raw_tf}' — try 1H, 4H or 1D"},
+                           status=400)
         bars = min(_int(req, "bars", 300), 1000)
         try:
             import aiohttp
@@ -184,7 +206,7 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
         """What was drawn on /chart for one (symbol, tf). Read-only, no token."""
         symbol = req.query.get("symbol", "").strip()
         symbol = tools._sym(symbol) if symbol else ""
-        tf = req.query.get("tf", "").strip()
+        tf = _canon_or_raw(req.query.get("tf", ""))
         if not symbol or not tf:
             return respond({"error": "symbol and tf required"}, status=400)
         return respond({"symbol": symbol, "tf": tf, "drawings": db.drawings_for(symbol, tf)})
@@ -451,7 +473,7 @@ def _make_drawings_handler(cfg: "Config", db: JournalDB, tools: Tools, respond):
                 if not isinstance(raw_sym, str) or not isinstance(raw_tf, str):
                     return respond({"error": "symbol and tf must be strings"}, status=400)
                 symbol = tools._sym(raw_sym.strip()) if raw_sym.strip() else ""
-                tf = raw_tf.strip()
+                tf = _canon_or_raw(raw_tf)
                 if not symbol:
                     return respond({"error": "symbol required"}, status=400)
                 if not tf:

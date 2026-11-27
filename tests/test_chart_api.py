@@ -2,7 +2,7 @@ import asyncio, json
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from break_signal.config import Config, Watch, bar_seconds
+from break_signal.config import Config, Watch, bar_seconds, canon_tf
 from break_signal.journal import web as WEB
 from break_signal.journal.db import JournalDB
 from break_signal.journal.tools import Tools, indicator_series
@@ -17,6 +17,53 @@ def test_bar_seconds_accepts_lowercase_aliases():
     assert bar_seconds("1d") == 86400
     with pytest.raises(ValueError):
         bar_seconds("7s")
+
+
+def test_canon_tf_round_trips_known_bars_and_rejects_the_rest():
+    # Hour/day/week bars fold either case: "1h" and "1H" must not address two
+    # different drawings rows, and "1h" is what a user hand-types into the URL.
+    for canonical in ("1H", "2H", "4H", "6H", "12H", "1D", "2D", "3D", "1W"):
+        assert canon_tf(canonical) == canonical
+        assert canon_tf(canonical.lower()) == canonical
+        assert canon_tf(f"  {canonical.lower()} ") == canonical
+    # Minute bars keep OKX's lower-case "m" on purpose: "1M"/"3M" are OKX
+    # *monthly* bars this table does not cover, so upper-case M must stay
+    # unknown rather than silently resolving to minutes.
+    for canonical in ("1m", "3m", "5m", "15m", "30m"):
+        assert canon_tf(canonical) == canonical
+    for unknown in ("1M", "3M", "15M", "7s", "bogus", "", "   ", None):
+        assert canon_tf(unknown) is None, unknown
+        with pytest.raises(ValueError):
+            bar_seconds(unknown)
+
+
+def test_api_chart_rejects_an_unknown_timeframe_with_400_not_500(monkeypatch):
+    """Review Focus 2: snapshot_from_candles reaches bar_seconds() outside the
+    fetch's try/except, so an unknown bar used to be a 500 with a traceback."""
+    cfg = Config(watches=[Watch(symbol="SOL-USDT-SWAP", timeframe="1D")], web={"enabled": True})
+    db = JournalDB(":memory:")
+    tools = Tools(db, cfg)
+    candles = descending_resistance()
+
+    class _Rest:
+        async def fetch_candles(self, session, symbol, tf, bars):
+            return candles
+
+    monkeypatch.setattr(WEB, "_chart_rest", lambda exchange: _Rest(), raising=True)
+    app = WEB.build_app(cfg, db, [], tools)
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            for tf in ("1M", "3M", "bogus"):
+                r = await c.get(f"/api/chart?symbol=SOL&tf={tf}")
+                assert r.status == 400, f"{tf} -> {r.status}"
+                assert tf in (await r.json())["error"]
+            # a lower-case bar the page offers still charts, canonicalised
+            r = await c.get("/api/chart?symbol=SOL&tf=1d")
+            assert r.status == 200 and (await r.json())["tf"] == "1D"
+
+    asyncio.run(go())
+    db.close()
 
 
 def test_indicator_series_shape_and_warmup():

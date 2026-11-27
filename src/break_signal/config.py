@@ -119,10 +119,30 @@ _BAR_SECONDS = {
 }
 
 
+# Hour/day/week bars are spelled upper-case, so any case of those is safe to
+# fold. Minute bars must keep OKX's lower-case "m": "1M"/"3M" are OKX *monthly*
+# bars, which this table does not cover, so folding case there would chart a
+# month as a minute instead of saying the bar is unknown.
+_BAR_UPPER = frozenset(k for k in _BAR_SECONDS if not k.endswith("m"))
+
+
+def canon_tf(bar: str) -> str | None:
+    """The canonical spelling of an OKX bar string, or ``None`` when unknown.
+
+    `canon_tf("1h") == "1H"` and `canon_tf("15m") == "15m"`. Returns ``None``
+    rather than raising, so an HTTP edge can answer 400 with a readable message
+    instead of a 500 traceback — and so one spelling of a timeframe cannot split
+    stored state (drawings) across two keys.
+    """
+    s = str(bar or "").strip()
+    if s in _BAR_SECONDS:
+        return s
+    up = s.upper()
+    return up if up in _BAR_UPPER else None
+
+
 def bar_seconds(bar: str) -> int:
-    # OKX spells hour/day/week bars upper-case ("1H") but minute bars lower-case
-    # ("15m"); accept "1h"/"1d" too, since the chart page offers those.
-    key = bar if bar in _BAR_SECONDS else bar.upper()
-    if key not in _BAR_SECONDS:
+    key = canon_tf(bar)
+    if key is None:
         raise ValueError(f"Unknown OKX bar '{bar}'")
     return _BAR_SECONDS[key]

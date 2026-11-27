@@ -432,11 +432,15 @@ export async function boot() {
   $('#symbol').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
   $('#symbol').addEventListener('change', go);
 
-  // A chart is linkable: ?symbol=&tf= wins, else the first watch.
+  // A chart is linkable: ?symbol=&tf= wins, else the first watch. A hand-typed
+  // `tf=1h` is matched case-insensitively against the rail's own values, so the
+  // header, the active button and the drawings key agree on one spelling.
   const q = new URLSearchParams(location.search);
   const watch = (state.cfg.watches || [])[0] || {};
+  const asked = (q.get('tf') || '').trim().toUpperCase();
+  const urlTf = TFS.find(t => t.tf.toUpperCase() === asked);
   await loadChart((q.get('symbol') || '').trim().toUpperCase() || watch.symbol || syms[0],
-                  q.get('tf') || watch.tf || TFS[0].tf);
+                  (urlTf && urlTf.tf) || watch.tf || TFS[0].tf);
 }
 
 boot();
