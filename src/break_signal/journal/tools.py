@@ -123,7 +123,8 @@ def snapshot_from_candles(symbol: str, tf: str, candles: Candles, params: Params
     sup_below = [d for d in lines if d["side"] == "support" and d["value"] < price]
     chg = (price / float(candles.close[last - 1]) - 1) * 100 if last >= 1 else None
     return _json({
-        "symbol": symbol, "tf": tf, "as_of": _iso(int(candles.ts[last])), "candles": n,        "price": price, "change_pct_last_bar": chg,
+        "symbol": symbol, "tf": tf, "as_of": _iso(int(candles.ts[last])), "candles": n,
+        "price": price, "change_pct_last_bar": chg,
         "atr": atr, "atr_pct": atr / price * 100 if atr else None,
         "rsi": rsi, "rsi_band": analytics.rsi_band(rsi),
         "vol_ratio": vol_ratio,

@@ -275,6 +275,7 @@ back on reload and from any browser. `measure` is a scratch ruler and is never
 stored. Drawing needs `web.write_token`, entered once on the page; without it the
 chart is read-only, and reading existing drawings and `measure` still work. The
 coach can read what you drew through the read-only `journal_drawings` tool.
+
 ## Tests
 
 ```bash
