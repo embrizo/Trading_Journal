@@ -126,7 +126,7 @@ Full spec: [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) — algorithm (§2
 ## Quick run commands
 
 ```bash
-# All tests — numpy + pytest (+ aiohttp/websockets/mcp/anthropic for the wiring tests); 396 pass, 4 deselected with -m "not live" (unfiltered: 397 passed, 3 skipped; the 4 `live` tests need network)
+# All tests — numpy + pytest (+ aiohttp/websockets/mcp/anthropic for the wiring tests); 399 pass, 4 deselected with -m "not live" (unfiltered: 400 passed, 3 skipped; the 4 `live` tests need network)
 python -m pytest tests/ -q -m "not live"
 ANTHROPIC_API_KEY=... python -m pytest tests/evals -q      # 3 live coach evals, cost money
 
@@ -221,8 +221,26 @@ URL will fail on push rather than diverge — repoint it with
 - **`/chart`:** candles + volume + RSI panes, crosshair OHLC legend, engine trendlines and signal/trade markers, seven drawing tools (trendline, hline, ray, rect, fib, text, measure) persisted per symbol and timeframe, read-only degradation without `web.write_token`, keyboard shortcuts and a style picker. Modules are listed under Architecture summary; the decisions future sessions must not re-open are under Key implementation notes ("`/chart` conventions").
 - **Backend:** `drawings` table, `GET/POST /api/drawings`, and the read-only `journal_drawings` coach tool (`Tools.drawings()`).
 - **Dashboard migration (the one risky step — `dashboard.html` is live on the GCP VM):** `/` moved from Lightweight Charts 4.2.0 to 5.3.0. `addCandlestickSeries` / both `addLineSeries` call sites (engine trendlines and the equity curve) became `addSeries(...)`; `candles.setMarkers` became one `createSeriesMarkers` handle (`candleMarkers`) created at startup and updated on each reload. `test_page_and_api` now demands `lightweight-charts@5.3.0` and no `addCandlestickSeries`. Verified in a browser on SOL 1D: candles, 5 trendlines and 17 signal markers render, console clean. The equity curve had no data on the dev journal (0 closed trades), so its series was exercised with synthetic points injected from the console. **Deploying this to the VM needs `docker compose up -d --build`** (the image bakes `src/` in), and a hard refresh.
-- **Not done:** 29 minor review findings from the chart tasks were deferred to the whole-branch review; `PEPE`-style 1000x symbols still cannot be charted on Binance.
-- **Tests:** full suite `-m "not live"` 396 passed, 4 deselected.
+- **Whole-branch review + single fix wave (end of session 13).** No Critical and no security
+  findings. The fix wave landed four commits: `tf` is now canonicalised at the API edge by
+  `config.canon_tf` (so `/chart?tf=1h` and `1H` cannot address two different `drawings` rows, and
+  `/api/chart` answers **400, not 500**, for a bar `bar_seconds` does not know — `1M`/`3M` are OKX
+  *monthly* bars this table deliberately does not cover, which is why `canon_tf` folds case for
+  H/D/W but **not** for the lower-case minute `m`); the RSI pane is pinned 0-100 so its 30/70
+  guides cannot drift off-screen; `HLine.hitTest` is bounded in x so a press on the price axis
+  rescales instead of grabbing a level; `loadChart` carries the same generation guard
+  `DrawingStore` uses; and `/`'s `precisionFor` now shares `tools.price_decimals`' piecewise rule
+  instead of its own staircase. Each of those four was verified in a browser **with a negative
+  control**. Dragging `Ray`, `Rect` and `Text` — the three the ledger left owed — was exercised
+  and each persisted and matched after a reload.
+  - **Do not try to hide an empty pane price scale.**
+    `chart.priceScale('right', pane).applyOptions({visible: false})` throws `Value is null` inside
+    v5.3.0 and blanks the whole chart. Volume and its MA therefore sit on the volume pane's own
+    right scale rather than a named overlay.
+- **Not done:** `PEPE`-style 1000x symbols still cannot be charted on Binance; Subresource
+  Integrity on the two CDN script tags was deliberately left to the user (a wrong hash breaks both
+  pages). The other deferred minors were triaged SHIP AS IS.
+- **Tests:** full suite `-m "not live"` 399 passed, 4 deselected (396 before the fix wave).
 
 ### Session 12 — 2026-10-10 (G: clone, Claude Code desktop)
 **In one line:** started building the break-and-retest signal from
