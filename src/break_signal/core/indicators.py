@@ -44,6 +44,38 @@ def rma(src: np.ndarray, length: int) -> np.ndarray:
     return out
 
 
+def ema(src: np.ndarray, length: int) -> np.ndarray:
+    """Exponential moving average, seeded with the SMA of the first ``length``
+    values (so the first defined value sits at index ``length-1``), then
+    ``ema[i] = alpha*src[i] + (1-alpha)*ema[i-1]`` with ``alpha = 2/(length+1)``.
+    Leading values are NaN, as in Pine's ``ta.ema``."""
+    src = np.asarray(src, dtype=float)
+    n = src.shape[0]
+    out = np.full(n, np.nan)
+    if n < length or length < 1:
+        return out
+    alpha = 2.0 / (length + 1.0)
+    prev = float(np.mean(src[:length]))
+    out[length - 1] = prev
+    for i in range(length, n):
+        prev = alpha * src[i] + (1.0 - alpha) * prev
+        out[i] = prev
+    return out
+
+
+def stdev(src: np.ndarray, length: int) -> np.ndarray:
+    """Rolling population standard deviation over ``length`` bars; NaN for the
+    first ``length-1``. Matches Pine's ``ta.stdev`` (biased, ddof=0)."""
+    src = np.asarray(src, dtype=float)
+    n = src.shape[0]
+    out = np.full(n, np.nan)
+    if n < length or length < 1:
+        return out
+    for i in range(length - 1, n):
+        out[i] = float(np.std(src[i - length + 1 : i + 1]))
+    return out
+
+
 def true_range(high: np.ndarray, low: np.ndarray, close: np.ndarray) -> np.ndarray:
     high = np.asarray(high, dtype=float)
     low = np.asarray(low, dtype=float)

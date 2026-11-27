@@ -125,7 +125,7 @@ def test_page_builds_three_panes_with_rsi_bands():
     async def go():
         async with TestClient(TestServer(app)) as c:
             js = await (await c.get("/static/chart/panes.js")).text()
-            assert js.count("addPane()") == 2, "price + volume + RSI = two extra panes"
+            assert js.count("addPane()") == 3, "price + volume + RSI + MACD = three extra panes"
             assert "setStretchFactor" in js
             assert "HistogramSeries" in js and "LineSeries" in js
             # RSI guide lines at the standard 30/70, drawn as price lines not series
@@ -309,6 +309,52 @@ def test_chart_page_has_watchlist_levels_and_toolbar():
             # the level table reads the snapshot the chart already loads, nothing computed
             lv = await (await c.get("/static/chart/levels.js")).text()
             assert "touches" in lv and "dist_atr" in lv
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_new_drawing_tools_wired_through_the_page():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            body = await (await c.get("/chart")).text()
+            for tool in ("vline", "arrow", "channel"):
+                assert f'data-tool="{tool}"' in body, tool
+            for mod in ("vline", "arrow", "channel"):
+                r = await c.get(f"/static/chart/primitives/{mod}.js")
+                assert r.status == 200, mod
+                assert "extends DrawingPrimitive" in await r.text(), mod
+            store = await (await c.get("/static/chart/drawings.js")).text()
+            for kind in ("vline", "arrow", "channel"):
+                assert kind in store, kind
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_indicators_menu_and_chart_controls_wired():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            body = await (await c.get("/chart")).text()
+            assert 'id="ind-menu"' in body
+            for ind in ("ema20", "ema50", "bb", "macd"):
+                assert f'data-ind="{ind}"' in body, ind
+            for ctl in ("tool-magnet", "tool-log", "tool-hide"):
+                assert f'id="{ctl}"' in body, ctl
+            main = await (await c.get("/static/chart/main.js")).text()
+            # every study the API now emits is consumed by the page
+            for key in ("ema20", "ema50", "bb_upper", "bb_basis", "bb_lower",
+                        "macd", "macd_signal", "macd_hist"):
+                assert key in main, key
+            assert "snapToOHLC" in main          # magnet
+            assert "PriceScaleMode" in main      # log / linear
+            assert "setStretchFactor" in main    # MACD pane open/collapse
+            panes = await (await c.get("/static/chart/panes.js")).text()
+            assert "panes.macd" in panes
 
     asyncio.run(go())
     db.close()

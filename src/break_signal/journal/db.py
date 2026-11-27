@@ -28,7 +28,7 @@ from .models import (
     TradeEvent,
 )
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -171,7 +171,7 @@ CREATE TABLE IF NOT EXISTS drawings (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     symbol     TEXT NOT NULL,
     tf         TEXT NOT NULL,
-    kind       TEXT NOT NULL CHECK (kind IN ('trendline','hline','ray','rect','fib','text')),
+    kind       TEXT NOT NULL CHECK (kind IN ('trendline','hline','ray','rect','fib','text','vline','arrow','channel')),
     points     TEXT NOT NULL,
     style      TEXT,
     created_ts INTEGER NOT NULL,
@@ -224,6 +224,37 @@ def _migrate_v3(conn: sqlite3.Connection) -> None:
         conn.execute("UPDATE rules SET condition=? WHERE id=?", (new, rule_id))
 
 
+def _migrate_v4(conn: sqlite3.Connection) -> None:
+    """v3 → v4: allow the drawing kinds 'vline', 'arrow' and 'channel'.
+
+    SQLite cannot alter a CHECK in place, so the table is rebuilt with the wider
+    constraint and its rows copied. A fresh database already created `drawings`
+    from the current schema (which lists 'channel'), so this is a no-op there.
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='drawings'").fetchone()
+    if row and "channel" in (row[0] or ""):
+        return                                   # fresh DB: already the new shape
+    conn.executescript(
+        """
+        ALTER TABLE drawings RENAME TO drawings_v3;
+        CREATE TABLE drawings (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol     TEXT NOT NULL,
+            tf         TEXT NOT NULL,
+            kind       TEXT NOT NULL CHECK (kind IN ('trendline','hline','ray','rect','fib','text','vline','arrow','channel')),
+            points     TEXT NOT NULL,
+            style      TEXT,
+            created_ts INTEGER NOT NULL,
+            updated_ts INTEGER NOT NULL
+        );
+        INSERT INTO drawings SELECT * FROM drawings_v3;
+        DROP TABLE drawings_v3;
+        CREATE INDEX IF NOT EXISTS idx_drawings_sym ON drawings(symbol, tf);
+        """
+    )
+
+
 def _loads(raw: Any) -> dict:
     try:
         d = json.loads(raw or "{}")
@@ -236,6 +267,7 @@ def _loads(raw: Any) -> dict:
 _MIGRATIONS: list[tuple[int, Any]] = [
     (2, _migrate_v2),
     (3, _migrate_v3),
+    (4, _migrate_v4),
 ]
 
 # Bilingual word bank. Users extend freely; names are unique case-insensitively.

@@ -23,6 +23,24 @@ def test_rma_seed_is_sma():
     assert abs(out[14] - expect) < 1e-9
 
 
+def test_ema_seed_is_sma_then_recursion():
+    x = np.arange(1.0, 21.0)  # 1..20
+    out = indicators.ema(x, 5)
+    assert np.isnan(out[3])
+    assert out[4] == np.mean(x[:5])                      # seed = SMA of the first 5
+    alpha = 2 / (5 + 1)
+    assert abs(out[5] - (alpha * x[5] + (1 - alpha) * out[4])) < 1e-9
+    assert len(out) == len(x)
+
+
+def test_stdev_is_population_and_windowed():
+    x = np.array([2.0, 4, 4, 4, 5, 5, 7, 9])
+    out = indicators.stdev(x, 4)
+    assert np.isnan(out[2])
+    assert abs(out[3] - np.std(x[0:4])) < 1e-12          # population (ddof=0)
+    assert abs(out[-1] - np.std(x[-4:])) < 1e-12
+
+
 def test_atr_positive_and_defined():
     n = 100
     rng = np.random.default_rng(0)

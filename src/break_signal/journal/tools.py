@@ -161,10 +161,29 @@ def indicator_series(candles: Candles) -> dict[str, list[dict]]:
     rsi_ma = np.full(len(rsi), np.nan)
     first = int(np.argmax(np.isfinite(rsi))) if np.isfinite(rsi).any() else len(rsi)
     rsi_ma[first:] = indicators.sma(rsi[first:], 14)
+    close = candles.close
+    # Bollinger Bands (20, 2): basis = SMA20, band = ±2σ.
+    bb_basis = indicators.sma(close, 20)
+    bb_dev = 2.0 * indicators.stdev(close, 20)
+    # MACD (12, 26, 9): the signal is an EMA of the MACD line, whose warm-up NaNs
+    # would poison a naive EMA — so run it over the finite tail and re-pad, the
+    # same shape as the RSI SMA above.
+    macd = indicators.ema(close, 12) - indicators.ema(close, 26)
+    macd_signal = np.full(len(macd), np.nan)
+    mfirst = int(np.argmax(np.isfinite(macd))) if np.isfinite(macd).any() else len(macd)
+    macd_signal[mfirst:] = indicators.ema(macd[mfirst:], 9)
     series = {
         "rsi14": rsi,
         "rsi_sma14": rsi_ma,
         "vol_sma20": indicators.sma(candles.volume, 20),
+        "ema20": indicators.ema(close, 20),
+        "ema50": indicators.ema(close, 50),
+        "bb_basis": bb_basis,
+        "bb_upper": bb_basis + bb_dev,
+        "bb_lower": bb_basis - bb_dev,
+        "macd": macd,
+        "macd_signal": macd_signal,
+        "macd_hist": macd - macd_signal,
     }
     return {
         key: [{"time": int(candles.ts[i]) // 1000, "value": float(v)}

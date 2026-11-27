@@ -32,6 +32,12 @@ const UP = '#2a9d8f';
 const DN = '#e76f51';
 const RES = '#e9c46a';
 const ACCENT = '#a78bfa';
+const EMA20 = '#f4a261';
+const EMA50 = '#4cc9f0';
+const BB_BAND = '#6b7280';
+const BB_BASIS = '#9aa0ab';
+const MACD_LINE = '#4cc9f0';
+const MACD_SIGNAL = '#f4a261';
 
 /** Build the chart with its price, volume and RSI panes.
  *
@@ -45,7 +51,20 @@ export function buildChart(container) {
 
   chart.addPane();
   chart.addPane();
-  const panes = { price: 0, volume: 1, rsi: 2 };
+  chart.addPane();
+  const panes = { price: 0, volume: 1, rsi: 2, macd: 3 };
+
+  // ── optional studies, all created hidden; the Indicators menu toggles them ──
+  const overlay = (color, extra = {}) => chart.addSeries(LC.LineSeries, {
+    color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
+    visible: false, ...extra,
+  }, panes.price);
+  // EMA 20 / 50 and Bollinger Bands (20, 2) ride the price pane's own scale.
+  const ema20 = overlay(EMA20);
+  const ema50 = overlay(EMA50);
+  const bbUpper = overlay(BB_BAND);
+  const bbBasis = overlay(BB_BASIS, { lineStyle: LC.LineStyle.Dashed });
+  const bbLower = overlay(BB_BAND);
 
   // Volume and its average share one scale so the bars and the line stay
   // aligned, and it is the volume pane's own right scale rather than an overlay:
@@ -80,10 +99,25 @@ export function buildChart(container) {
   guide(50, LC.LineStyle.Dotted);
   guide(30, LC.LineStyle.Dashed);
 
-  const stretch = [3, 1, 1];
+  // MACD (12, 26, 9) in pane 3: histogram, then the MACD and signal lines over
+  // it. Hidden and the pane collapsed until enabled, so it costs no height here.
+  const macdHist = chart.addSeries(LC.HistogramSeries, {
+    priceLineVisible: false, lastValueVisible: false, visible: false,
+  }, panes.macd);
+  const macd = chart.addSeries(LC.LineSeries, {
+    color: MACD_LINE, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, visible: false,
+  }, panes.macd);
+  const macdSignal = chart.addSeries(LC.LineSeries, {
+    color: MACD_SIGNAL, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, visible: false,
+  }, panes.macd);
+
+  // Price gets the lion's share; MACD starts at 0 (collapsed) and the menu
+  // stretches it open on demand.
+  const stretch = [3, 1, 1, 0];
   chart.panes().forEach((p, i) => p.setStretchFactor(stretch[i]));
 
-  return { chart, price, volume, volMa, rsi, rsiMa, panes };
+  return { chart, price, volume, volMa, rsi, rsiMa, panes,
+           ema20, ema50, bbUpper, bbBasis, bbLower, macd, macdSignal, macdHist };
 }
 
 /** Volume histogram points from candles, each bar coloured by its direction. */

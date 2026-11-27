@@ -9,8 +9,11 @@ import { getJSON, postJSON } from './api.js';
 import { pixelsToPoint } from './primitives/base.js';
 import { Trendline } from './primitives/trendline.js';
 import { HLine } from './primitives/hline.js';
+import { VLine } from './primitives/vline.js';
 import { Ray } from './primitives/ray.js';
+import { Arrow } from './primitives/arrow.js';
 import { Rect } from './primitives/rect.js';
+import { Channel } from './primitives/channel.js';
 import { Fib } from './primitives/fib.js';
 import { TextNote } from './primitives/text.js';
 
@@ -19,7 +22,8 @@ const API = '/api/drawings';
 /** kind → primitive class: the storable kinds this build draws. Later tools
  *  register their own shape here and the store itself needs no change. */
 export const KINDS = {
-  trendline: Trendline, hline: HLine, ray: Ray, rect: Rect, fib: Fib, text: TextNote,
+  trendline: Trendline, hline: HLine, vline: VLine, ray: Ray, arrow: Arrow,
+  rect: Rect, channel: Channel, fib: Fib, text: TextNote,
 };
 
 export class DrawingStore {

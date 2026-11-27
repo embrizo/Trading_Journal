@@ -22,7 +22,8 @@ const BARS = 500;
 /** Page state. Later tasks hang their own series and tools off this object. */
 export const state = { chart: null, price: null, panes: null, cfg: {}, symbol: '', tf: '',
                        lineSeries: [], markers: null, legend: null,
-                       drawings: null, toolbar: null, drawTools: null, watchlist: null };
+                       drawings: null, toolbar: null, drawTools: null, watchlist: null,
+                       magnet: false, candleByTime: null };
 
 const RES = '#e9c46a';
 const SUP = '#4cc9f0';
@@ -69,6 +70,21 @@ function buildMarkers(signals, trades) {
       color: t.r_multiple >= 0 ? UP : DN, shape: 'square', text: `#${t.id} ${fmt(t.r_multiple)}R` });
   }
   return markers.sort((a, b) => a.time - b.time);
+}
+
+/** With magnet on, pull an anchor's price to the nearest O/H/L/C of the bar it
+ *  sits on — a drawing clicks onto the candle, as TradingView's magnet does. */
+function snapToOHLC(pt) {
+  if (!pt || !state.magnet || !state.candleByTime) return pt;
+  const c = state.candleByTime.get(msToSec(pt.ts));
+  if (!c) return pt;
+  let best = pt.price;
+  let bestD = Infinity;
+  for (const v of [c.open, c.high, c.low, c.close]) {
+    const d = Math.abs(v - pt.price);
+    if (d < bestD) { bestD = d; best = v; }
+  }
+  return { ts: pt.ts, price: best };
 }
 
 function setStatus(msg, isErr = false) {
@@ -233,7 +249,7 @@ function attachDrawTools(el) {
   function place(p) {
     // The ruler is the one tool that never writes, so it works read-only too.
     if (store.readOnly && tool !== 'measure') return;
-    const pt = store.pointAt(p.x, p.y);
+    const pt = snapToOHLC(store.pointAt(p.x, p.y));
     if (!pt) return;                       // off scale: this press places nothing
     if (!draft) {
       const rule = tool === 'measure';
@@ -306,7 +322,7 @@ function attachDrawTools(el) {
     // bar on screen, and an idle pointer has nothing to move.
     if (!draft && !drag) return;
     const p = at(e);
-    const pt = store.pointAt(p.x, p.y);
+    const pt = snapToOHLC(store.pointAt(p.x, p.y));
     if (!pt) return;
     if (draft) { preview(pt); return; }
     if (drag.handle >= 0) drag.prim.movePoint(drag.handle, pt);
@@ -379,6 +395,8 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     // /api/chart gives candle `time` in epoch SECONDS, which is what Lightweight
     // Charts wants — nothing is divided here.
     state.price.setData(d.candles);
+    // Bar lookup for the magnet: candle time (epoch seconds) → the OHLC bar.
+    state.candleByTime = new Map((d.candles || []).map(c => [c.time, c]));
     // Indicator arrays start later than the candles (warm-up is dropped server-side)
     // and may be absent on a short backfill: an empty series is fine, a throw is not.
     const ind = d.indicators || {};
@@ -386,6 +404,16 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     state.volMa.setData(ind.vol_sma20 || []);
     state.rsi.setData(ind.rsi14 || []);
     state.rsiMa.setData(ind.rsi_sma14 || []);
+    // Optional studies (hidden until the Indicators menu turns them on).
+    state.ema20.setData(ind.ema20 || []);
+    state.ema50.setData(ind.ema50 || []);
+    state.bbUpper.setData(ind.bb_upper || []);
+    state.bbBasis.setData(ind.bb_basis || []);
+    state.bbLower.setData(ind.bb_lower || []);
+    state.macd.setData(ind.macd || []);
+    state.macdSignal.setData(ind.macd_signal || []);
+    state.macdHist.setData((ind.macd_hist || []).map(
+      h => ({ time: h.time, value: h.value, color: h.value >= 0 ? UP : DN })));
     const last = d.candles.length ? d.candles[d.candles.length - 1].close : 0;
     const p = priceDecimals(last);
     state.price.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: 10 ** -p } });
@@ -418,7 +446,9 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     await loadDrawings(d.symbol || symbol, tf);
   } catch (e) {
     if (mine !== loadGen) return;
-    for (const s of [state.price, state.volume, state.volMa, state.rsi, state.rsiMa]) s.setData([]);
+    for (const s of [state.price, state.volume, state.volMa, state.rsi, state.rsiMa,
+                     state.ema20, state.ema50, state.bbUpper, state.bbBasis, state.bbLower,
+                     state.macd, state.macdSignal, state.macdHist]) s.setData([]);
     clearLines();
     $('#levels').innerHTML = '';
     state.drawings.detachAll();
@@ -485,6 +515,57 @@ export async function boot() {
   $('#tool-full').addEventListener('click', () => {
     if (document.fullscreenElement) document.exitFullscreen();
     else document.documentElement.requestFullscreen().catch(() => {});
+  });
+
+  // Chart controls: magnet (snap to OHLC), log/linear scale, hide drawings.
+  $('#tool-magnet').addEventListener('click', () => {
+    state.magnet = !state.magnet;
+    $('#tool-magnet').classList.toggle('on', state.magnet);
+  });
+  let logScale = false;
+  $('#tool-log').addEventListener('click', () => {
+    logScale = !logScale;
+    const LC = window.LightweightCharts;
+    state.price.priceScale().applyOptions(
+      { mode: logScale ? LC.PriceScaleMode.Logarithmic : LC.PriceScaleMode.Normal });
+    $('#tool-log').classList.toggle('on', logScale);
+  });
+  let drawingsHidden = false;
+  $('#tool-hide').addEventListener('click', async () => {
+    drawingsHidden = !drawingsHidden;
+    $('#tool-hide').classList.toggle('on', drawingsHidden);
+    if (drawingsHidden) { state.drawings.detachAll(); syncPicker(); }
+    else await loadDrawings(state.symbol, state.tf);
+  });
+
+  // Indicators menu: a dropdown of optional studies, each toggling the
+  // visibility of series the page already loaded. MACD also opens its pane.
+  const indBtn = $('#ind-btn');
+  const indMenu = $('#ind-menu');
+  indBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = indMenu.classList.toggle('open');
+    indBtn.classList.toggle('on', open);
+  });
+  document.addEventListener('click', (e) => {
+    if (indMenu.contains(e.target) || e.target === indBtn) return;
+    indMenu.classList.remove('open');
+    indBtn.classList.remove('on');
+  });
+  const STUDIES = {
+    ema20: () => [state.ema20],
+    ema50: () => [state.ema50],
+    bb: () => [state.bbUpper, state.bbBasis, state.bbLower],
+    macd: () => [state.macd, state.macdSignal, state.macdHist],
+  };
+  indMenu.addEventListener('change', (e) => {
+    const cb = e.target.closest('input[data-ind]');
+    if (!cb) return;
+    for (const s of (STUDIES[cb.dataset.ind] || (() => []))()) s.applyOptions({ visible: cb.checked });
+    if (cb.dataset.ind === 'macd') {
+      const pane = (state.chart.panes() || [])[state.panes.macd];
+      if (pane) pane.setStretchFactor(cb.checked ? 1.1 : 0.0001);
+    }
   });
 
   // A chart is linkable: ?symbol=&tf= wins, else the first watch. A hand-typed

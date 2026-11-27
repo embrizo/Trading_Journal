@@ -48,6 +48,32 @@ def test_read_write_round_trip():
     db.close()
 
 
+@pytest.mark.parametrize("kind, pts", [
+    ("vline", [{"ts": 1700000000000, "price": 0.0000035}]),
+    ("arrow", PTS),
+    ("channel", [{"ts": 1700000000000, "price": 0.0000035},
+                 {"ts": 1700003600000, "price": 0.0000036},
+                 {"ts": 1700000000000, "price": 0.0000033}]),
+])
+def test_new_drawing_kinds_are_accepted_and_round_trip(kind, pts):
+    """vline / arrow / channel were added with a v4 migration; the handler and the
+    DB CHECK must both allow them, or the page could draw what it cannot save."""
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            hdr = {"X-Journal-Token": TOKEN}
+            r = await c.post("/api/drawings", json={"action": "add", "symbol": "PEPE-USDT-SWAP",
+                                                    "tf": "1H", "kind": kind, "points": pts}, headers=hdr)
+            assert r.status == 200, kind
+            d = await (await c.get("/api/drawings?symbol=PEPE-USDT-SWAP&tf=1H")).json()
+            assert d["drawings"][0]["kind"] == kind
+            assert d["drawings"][0]["points"] == pts
+
+    asyncio.run(go())
+    db.close()
+
+
 def test_write_needs_the_token():
     app, db = _app()
 

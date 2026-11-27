@@ -69,7 +69,9 @@ def test_api_chart_rejects_an_unknown_timeframe_with_400_not_500(monkeypatch):
 def test_indicator_series_shape_and_warmup():
     candles = descending_resistance()
     out = indicator_series(candles)
-    assert set(out) == {"rsi14", "rsi_sma14", "vol_sma20"}
+    assert set(out) == {"rsi14", "rsi_sma14", "vol_sma20",
+                        "ema20", "ema50", "bb_basis", "bb_upper", "bb_lower",
+                        "macd", "macd_signal", "macd_hist"}
     for key, series in out.items():
         times = [p["time"] for p in series]
         assert times == sorted(times), f"{key} not ascending"

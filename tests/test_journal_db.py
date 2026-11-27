@@ -64,8 +64,8 @@ def test_migration_v3_repoints_the_widen_rule_and_drops_false_violations(tmp_pat
     path = tmp_path / "v2.db"
     trade_id, rule_id = _downgrade_to_v2(path, trailing=True)
 
-    db = JournalDB(path)                       # opening runs the migration
-    assert db.schema_version == 3
+    db = JournalDB(path)                       # opening runs the migration (through to latest)
+    assert db.schema_version >= 3
     cond = db.conn.execute("SELECT condition FROM rules WHERE id=?", (rule_id,)).fetchone()[0]
     assert '"sl_widened"' in cond
     from break_signal.journal import rules

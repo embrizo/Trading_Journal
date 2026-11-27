@@ -29,6 +29,19 @@
   #tfs button:hover { color:var(--fg); border-color:var(--accent) }
   #tfs button.on { color:var(--fg); border-color:var(--accent) }
   .muted { color:var(--muted) }
+  /* indicators dropdown */
+  #ind-wrap { position:relative; flex:none }
+  #ind-btn { background:var(--panel); color:var(--muted); border:1px solid var(--line); border-radius:6px;
+             padding:4px 10px; font:inherit; cursor:pointer; white-space:nowrap }
+  #ind-btn:hover, #ind-btn.on { color:var(--fg); border-color:var(--accent) }
+  #ind-menu { position:absolute; top:34px; left:0; z-index:5; display:none; flex-direction:column; gap:1px;
+              min-width:176px; padding:6px; background:var(--panel); border:1px solid var(--line); border-radius:8px }
+  #ind-menu.open { display:flex }
+  #ind-menu label { display:flex; align-items:center; gap:9px; padding:5px 7px; border-radius:5px;
+                    cursor:pointer; color:var(--fg); font-size:13px }
+  #ind-menu label:hover { background:var(--bg) }
+  #ind-menu input { accent-color:var(--accent); width:14px; height:14px }
+  #ind-menu .sw { width:18px; height:3px; border-radius:2px; margin-left:auto }
   #hdr { font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
   #status { margin-left:auto; font-size:12px; white-space:nowrap }
   #status.err { color:var(--dn) }
@@ -51,6 +64,8 @@
   #tools button { width:30px; height:30px; display:grid; place-items:center; background:transparent;
                   color:var(--muted); border:1px solid transparent; border-radius:6px; cursor:pointer; padding:0 }
   #tools button:hover { color:var(--fg); border-color:var(--line) }
+  #tools button.on { color:var(--accent); border-color:var(--accent); background:var(--panel) }
+  #tools .sep { width:1px; align-self:stretch; margin:6px 3px; background:var(--line) }
 
   /* right watchlist panel: symbol · last · 24h %, click a row to chart it */
   #watchlist { position:absolute; inset:44px 0 0 auto; width:240px; border-left:1px solid var(--line);
@@ -124,9 +139,40 @@
   <input id="symbol" list="symbol-list" placeholder="e.g. SOL" autocomplete="off" spellcheck="false">
   <datalist id="symbol-list"></datalist>
   <span id="tfs"></span>
+  <div id="ind-wrap">
+    <button id="ind-btn" title="Indicators">ƒ Indicators</button>
+    <div id="ind-menu">
+      <label><input type="checkbox" data-ind="ema20"> EMA 20 <span class="sw" style="background:#f4a261"></span></label>
+      <label><input type="checkbox" data-ind="ema50"> EMA 50 <span class="sw" style="background:#4cc9f0"></span></label>
+      <label><input type="checkbox" data-ind="bb"> Bollinger Bands <span class="sw" style="background:#6b7280"></span></label>
+      <label><input type="checkbox" data-ind="macd"> MACD <span class="sw" style="background:#a78bfa"></span></label>
+    </div>
+  </div>
   <span id="hdr" class="muted"></span>
   <span id="status" class="muted"></span>
   <span id="tools">
+    <button id="tool-magnet" title="Magnet — snap drawings to O/H/L/C">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M6 3 V11 a6 6 0 0 0 12 0 V3"/>
+        <path d="M6 7 H10 M14 7 H18"/>
+      </svg>
+    </button>
+    <button id="tool-hide" title="Hide / show drawings">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 12 S5 5 12 5 S22 12 22 12 S19 19 12 19 S2 12 2 12"/>
+        <circle cx="12" cy="12" r="3"/>
+      </svg>
+    </button>
+    <button id="tool-log" title="Logarithmic / linear price scale">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 20 V4 M4 20 H20"/>
+        <path d="M4 16 C9 16 9 8 14 8 S19 6 20 6"/>
+      </svg>
+    </button>
+    <span class="sep"></span>
     <button id="tool-fit" title="Fit all bars">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -171,6 +217,13 @@
       <rect x="10" y="10" width="4" height="4" fill="currentColor" stroke="none"/>
     </svg>
   </button>
+  <button data-tool="vline" title="Vertical line — one click">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <path d="M12 3 L12 21"/>
+      <rect x="10" y="10" width="4" height="4" fill="currentColor" stroke="none"/>
+    </svg>
+  </button>
   <button data-tool="ray" title="Ray — click the start, then a point it passes through">
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
          stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
@@ -179,10 +232,23 @@
       <path d="M17 4 L22 4 L22 9"/>
     </svg>
   </button>
+  <button data-tool="arrow" title="Arrow — click the tail, then the head">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 20 L20 4"/>
+      <path d="M13 4 L20 4 L20 11"/>
+    </svg>
+  </button>
   <button data-tool="rect" title="Rectangle — click one corner, then the opposite one">
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
          stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
       <rect x="4" y="6" width="16" height="12"/>
+    </svg>
+  </button>
+  <button data-tool="channel" title="Parallel channel — base line (two clicks), then the parallel">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <path d="M3 15 L17 3 M7 21 L21 9"/>
     </svg>
   </button>
   <button data-tool="fib" title="Fib retracement — click both ends of the move">
