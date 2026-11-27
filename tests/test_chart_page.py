@@ -276,6 +276,44 @@ def test_read_only_mode_is_declared_to_the_page():
     db.close()
 
 
+def test_chart_page_has_watchlist_levels_and_toolbar():
+    """The TradingView-parity additions: a right watchlist, a support/resistance
+    table, and the top-bar tool icons, each wired to real data the page loads."""
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            body = await (await c.get("/chart")).text()
+            assert 'id="watchlist"' in body and 'id="wl-body"' in body
+            assert 'id="levels"' in body
+            for tool in ("tool-fit", "tool-shot", "tool-full"):
+                assert f'id="{tool}"' in body, tool
+
+            # the two new modules are served as JavaScript
+            for mod in ("watchlist.js", "levels.js"):
+                r = await c.get(f"/static/chart/{mod}")
+                assert r.status == 200, mod
+                assert "javascript" in r.headers.get("Content-Type", ""), mod
+                assert "export" in await r.text(), mod
+
+            main = await (await c.get("/static/chart/main.js")).text()
+            assert "attachWatchlist" in main and "levelsHtml" in main
+            # break glyph carries the touch count (TV's "4T"), not the internal id
+            assert "${s.touches}T" in main
+            # the toolbar icons do real work, not decoration
+            assert "fitContent(" in main and "takeScreenshot(" in main and "requestFullscreen(" in main
+
+            # the watchlist reuses the existing endpoint and never writes from here
+            wl = await (await c.get("/static/chart/watchlist.js")).text()
+            assert "/api/watchlist" in wl
+            # the level table reads the snapshot the chart already loads, nothing computed
+            lv = await (await c.get("/static/chart/levels.js")).text()
+            assert "touches" in lv and "dist_atr" in lv
+
+    asyncio.run(go())
+    db.close()
+
+
 def test_keyboard_shortcuts_documented_on_the_page():
     app, db = _app()
 

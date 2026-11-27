@@ -7,6 +7,8 @@ import { buildChart, volumeData } from './panes.js';
 import { attachLegend } from './legend.js';
 import { DrawingStore } from './drawings.js';
 import { attachToolbar } from './toolbar.js';
+import { attachWatchlist } from './watchlist.js';
+import { levelsHtml } from './levels.js';
 import { TextNote } from './primitives/text.js';
 import { Measure } from './primitives/measure.js';
 
@@ -20,7 +22,7 @@ const BARS = 500;
 /** Page state. Later tasks hang their own series and tools off this object. */
 export const state = { chart: null, price: null, panes: null, cfg: {}, symbol: '', tf: '',
                        lineSeries: [], markers: null, legend: null,
-                       drawings: null, toolbar: null, drawTools: null };
+                       drawings: null, toolbar: null, drawTools: null, watchlist: null };
 
 const RES = '#e9c46a';
 const SUP = '#4cc9f0';
@@ -54,8 +56,11 @@ function buildMarkers(signals, trades) {
   const markers = [];
   for (const s of signals || []) {
     const up = s.event === 'break_up';
+    // Match the Pine indicator's break glyph: a direction arrow carrying the
+    // touch count ("4T"), not the internal id — that is what the screenshot shows.
+    const text = s.touches != null ? `${s.touches}T` : 'BRK';
     markers.push({ time: msToSec(s.candle_ts), position: up ? 'belowBar' : 'aboveBar',
-      color: up ? UP : DN, shape: up ? 'arrowUp' : 'arrowDown', text: `#${s.id} ${s.source}` });
+      color: up ? UP : DN, shape: up ? 'arrowUp' : 'arrowDown', text });
   }
   for (const t of trades || []) {
     if (t.opened_ts) markers.push({ time: msToSec(t.opened_ts), position: 'belowBar',
@@ -392,6 +397,9 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     } catch (e) {
       warn = `engine lines unavailable: ${e.message}`;
     }
+    // The support/resistance table reads the same snapshot lines, at the axis's
+    // own precision; pure and safe, so no separate guard.
+    $('#levels').innerHTML = levelsHtml(d.snapshot && d.snapshot.lines, p);
     // Drop the previous instrument's drawings before the new ones load, so no
     // drag can ever write one symbol's drawing onto another's row.
     state.drawings.detachAll();
@@ -403,6 +411,7 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     if (fit) state.chart.timeScale().fitContent();
     // The server resolves aliases (SOL → SOL-USDT-SWAP); show what it charted.
     if (d.symbol && d.symbol !== state.symbol) { state.symbol = d.symbol; syncUi(); }
+    if (state.watchlist) state.watchlist.setActive(state.symbol);
     setStatus(warn, !!warn);
     // Last, and with the symbol the server charted: the drawings table is keyed
     // by the canonical symbol, not by whatever was typed.
@@ -411,6 +420,7 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     if (mine !== loadGen) return;
     for (const s of [state.price, state.volume, state.volMa, state.rsi, state.rsiMa]) s.setData([]);
     clearLines();
+    $('#levels').innerHTML = '';
     state.drawings.detachAll();
     syncPicker();
     state.markers.setMarkers([]);
@@ -447,6 +457,8 @@ export async function boot() {
   state.toolbar = attachToolbar($('#rail'),
                                 { onTool: (t) => state.drawTools.setTool(t), canWrite });
   attachStylePicker();
+  // Right-hand watchlist: the dashboard's live-price list, a click charts a row.
+  state.watchlist = attachWatchlist({ el: $('#watchlist'), onPick: (s) => loadChart(s, state.tf) });
   const syms = symbolSuggestions(state.cfg);
   $('#symbol-list').innerHTML = syms.map(s => `<option value="${esc(s)}">`).join('');
 
@@ -460,6 +472,20 @@ export async function boot() {
   };
   $('#symbol').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
   $('#symbol').addEventListener('change', go);
+
+  // Top-bar tools: fit every bar, save the chart as a PNG, toggle fullscreen.
+  $('#tool-fit').addEventListener('click', () => state.chart.timeScale().fitContent());
+  $('#tool-shot').addEventListener('click', () => {
+    const canvas = state.chart.takeScreenshot();
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = `${state.symbol || 'chart'}_${state.tf}.png`;
+    a.click();
+  });
+  $('#tool-full').addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen().catch(() => {});
+  });
 
   // A chart is linkable: ?symbol=&tf= wins, else the first watch. A hand-typed
   // `tf=1h` is matched case-insensitively against the rail's own values, so the

@@ -44,7 +44,51 @@
   #rail button.on { color:var(--accent); border-color:var(--accent); background:var(--panel) }
   #rail button:disabled { opacity:.35; cursor:not-allowed }
   #rail button:disabled:hover { color:var(--muted); border-color:transparent }
-  #chart { position:absolute; inset:44px 0 0 48px }
+  #chart { position:absolute; inset:44px 240px 0 48px }
+
+  /* top-bar tool icons (fit / screenshot / fullscreen), right-aligned */
+  #tools { display:flex; gap:2px }
+  #tools button { width:30px; height:30px; display:grid; place-items:center; background:transparent;
+                  color:var(--muted); border:1px solid transparent; border-radius:6px; cursor:pointer; padding:0 }
+  #tools button:hover { color:var(--fg); border-color:var(--line) }
+
+  /* right watchlist panel: symbol · last · 24h %, click a row to chart it */
+  #watchlist { position:absolute; inset:44px 0 0 auto; width:240px; border-left:1px solid var(--line);
+               background:var(--bg); z-index:2; display:flex; flex-direction:column }
+  #watchlist .wl-head { display:flex; align-items:center; justify-content:space-between; padding:8px 10px;
+                        border-bottom:1px solid var(--line); color:var(--muted); font-size:12px; letter-spacing:.04em }
+  #watchlist .wl-cols { display:grid; grid-template-columns:1fr auto auto; gap:8px; padding:4px 10px 5px;
+                        color:var(--muted); font-size:11px; border-bottom:1px solid var(--line) }
+  #watchlist .wl-cols span:not(:first-child) { text-align:right }
+  #wl-body { overflow-y:auto; flex:1 }
+  .wl-row { display:grid; grid-template-columns:1fr auto auto; gap:8px; align-items:center; width:100%;
+            text-align:left; background:transparent; border:0; border-bottom:1px solid #1d212a; color:var(--fg);
+            padding:6px 10px; cursor:pointer; font:inherit }
+  .wl-row:hover { background:var(--panel) }
+  .wl-row.on { background:#1b2430; box-shadow:inset 2px 0 0 var(--accent) }
+  .wl-sym { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .wl-last, .wl-chg { font-variant-numeric:tabular-nums; text-align:right }
+  .wl-chg { min-width:54px }
+  .wl-empty { padding:10px }
+  .up { color:var(--up) } .dn { color:var(--dn) }
+
+  /* engine support/resistance table, floating at the top-right of the price pane */
+  #levels { position:absolute; top:6px; right:70px; z-index:3; pointer-events:none;
+            font-size:11px; font-variant-numeric:tabular-nums; background:rgba(23,26,33,.72);
+            border:1px solid var(--line); border-radius:6px; overflow:hidden }
+  #levels:empty { display:none }
+  #levels table { border-collapse:collapse }
+  #levels th { color:var(--muted); font-weight:500; text-align:right; padding:2px 8px; font-size:10px }
+  #levels td { text-align:right; padding:1px 8px }
+  #levels th:first-child, #levels td:first-child { text-align:left }
+  #levels tr.res td:first-child { color:var(--res) }
+  #levels tr.sup td:first-child { color:var(--sup) }
+
+  @media (max-width:860px) {
+    #chart { right:0 }
+    #watchlist { display:none }
+    #levels { right:66px }
+  }
 
   /* colour / width picker, shown while a drawing is selected and writes are on */
   #style { position:absolute; left:56px; bottom:12px; z-index:3; display:none; align-items:center;
@@ -82,6 +126,28 @@
   <span id="tfs"></span>
   <span id="hdr" class="muted"></span>
   <span id="status" class="muted"></span>
+  <span id="tools">
+    <button id="tool-fit" title="Fit all bars">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 9 V4 H9 M15 4 H20 V9 M20 15 V20 H15 M9 20 H4 V15"/>
+      </svg>
+    </button>
+    <button id="tool-shot" title="Save a screenshot (PNG)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 8 H7 L8.5 6 H15.5 L17 8 H20 A1 1 0 0 1 21 9 V18 A1 1 0 0 1 20 19 H4 A1 1 0 0 1 3 18 V9 A1 1 0 0 1 4 8"/>
+        <circle cx="12" cy="13" r="3.2"/>
+      </svg>
+    </button>
+    <button id="tool-full" title="Fullscreen">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 9 V4 H9 M15 4 H20 V9 M20 15 V20 H15 M9 20 H4 V15"/>
+        <path d="M4 4 L9 9 M20 4 L15 9 M20 20 L15 15 M4 20 L9 15" opacity=".45"/>
+      </svg>
+    </button>
+  </span>
 </div>
 <div id="rail">
   <button data-tool="cursor" title="Cursor — select, move or delete a drawing">
@@ -139,7 +205,12 @@
     </svg>
   </button>
 </div>
-<div id="chart"></div>
+<div id="chart"><div id="levels"></div></div>
+<aside id="watchlist">
+  <div class="wl-head"><span>Watchlist</span><span id="wl-updated" class="muted"></span></div>
+  <div class="wl-cols"><span>Symbol</span><span>Last</span><span>Chg%</span></div>
+  <div id="wl-body"></div>
+</aside>
 <div id="style" aria-label="drawing style"></div>
 <div id="legend"><div id="ohlc"></div><div id="badge"></div></div>
 <script type="module" src="/static/chart/main.js"></script>
