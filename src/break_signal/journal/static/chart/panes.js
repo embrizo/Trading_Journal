@@ -47,19 +47,26 @@ export function buildChart(container) {
   chart.addPane();
   const panes = { price: 0, volume: 1, rsi: 2 };
 
-  // Volume and its average share their own overlay price scale so it never squashes the pane's axis.
+  // Volume and its average share one scale so the bars and the line stay
+  // aligned, and it is the volume pane's own right scale rather than an overlay:
+  // an overlay leaves that scale empty, and an empty price scale renders a stray
+  // default 0-100 axis beside the bars (hiding it instead throws inside v5.3.0).
   const volume = chart.addSeries(LC.HistogramSeries, {
-    priceFormat: { type: 'volume' }, priceScaleId: 'volume', lastValueVisible: false, priceLineVisible: false,
+    priceFormat: { type: 'volume' }, priceScaleId: 'right', lastValueVisible: false, priceLineVisible: false,
   }, panes.volume);
   volume.priceScale().applyOptions({ scaleMargins: { top: 0.1, bottom: 0 } });
-  // The 20-period volume average rides on the same hidden scale as the bars.
   const volMa = chart.addSeries(LC.LineSeries, {
-    color: RES, lineWidth: 1, priceScaleId: 'volume', priceLineVisible: false, lastValueVisible: false,
+    color: RES, lineWidth: 1, priceScaleId: 'right', priceLineVisible: false, lastValueVisible: false,
   }, panes.volume);
 
   const rsi = chart.addSeries(LC.LineSeries, {
     color: ACCENT, lineWidth: 1, priceLineVisible: false,
     priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+    // RSI is a 0-100 oscillator, and the 30/70 guides below are price lines,
+    // which take no part in autoscale. Left to scale to its data the pane fits
+    // 40-60 on a quiet market and the guides leave the view; TradingView pins
+    // the range, so pin it here.
+    autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 } }),
   }, panes.rsi);
   const rsiMa = chart.addSeries(LC.LineSeries, {
     color: RES, lineWidth: 1, priceLineVisible: false, lastValueVisible: false,

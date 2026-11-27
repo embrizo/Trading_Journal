@@ -2,7 +2,7 @@
 // anchors, each labelled at the right with its ratio and price. Level 0 sits on
 // anchor B and level 1 on anchor A, so the ratios read as a retracement of A→B.
 
-import { DrawingPrimitive, HIT_PX, distanceToSegment, strokeSegment, strokeHandle } from './base.js';
+import { DrawingPrimitive, strokeSegment, strokeHandle } from './base.js';
 import { priceDecimals, fmt } from '../format.js';
 
 export const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
@@ -39,13 +39,8 @@ export class Fib extends DrawingPrimitive {
     return this.levels().map(l => [{ x: x0, y: l.y }, { x: x1, y: l.y }]);
   }
 
-  hitTest(x, y) {
-    const px = this.pixels();
-    if (!px) return false;
-    if (this.hitHandle(x, y) >= 0) return true;
-    return this.segments(px)
-      .some(([a, b]) => distanceToSegment(x, y, a.x, a.y, b.x, b.y) <= HIT_PX);
-  }
+  // hitTest is inherited: base.js already tests the handles and then every
+  // segment, which is exactly the level rows segments() returns above.
 
   render(scope, px) {
     const { context: c, horizontalPixelRatio: hr, verticalPixelRatio: vr } = scope;

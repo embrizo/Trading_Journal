@@ -20,7 +20,7 @@ const BARS = 500;
 /** Page state. Later tasks hang their own series and tools off this object. */
 export const state = { chart: null, price: null, panes: null, cfg: {}, symbol: '', tf: '',
                        lineSeries: [], markers: null, legend: null,
-                       drawings: null, toolbar: null };
+                       drawings: null, toolbar: null, drawTools: null };
 
 const RES = '#e9c46a';
 const SUP = '#4cc9f0';
@@ -297,11 +297,13 @@ function attachDrawTools(el) {
   });
 
   el.addEventListener('pointermove', (e) => {
+    // Cheapest test first: pointAt goes through series.data(), which copies every
+    // bar on screen, and an idle pointer has nothing to move.
+    if (!draft && !drag) return;
     const p = at(e);
     const pt = store.pointAt(p.x, p.y);
     if (!pt) return;
     if (draft) { preview(pt); return; }
-    if (!drag) return;
     if (drag.handle >= 0) drag.prim.movePoint(drag.handle, pt);
     else drag.prim.moveBy(pt.ts - drag.last.ts, pt.price - drag.last.price);
     drag.last = pt;
@@ -345,18 +347,30 @@ function attachDrawTools(el) {
     setInteractive(tool === 'cursor');
   }
 
-  return { setTool };
+  return { setTool, dropRuler };
 }
 
+/** Bumped by every load. A response is applied only while it is still the newest
+ *  one asked for: two quick timeframe clicks would otherwise let the older
+ *  response paint its candles under the newer header — and, worse, leave
+ *  `store.pointAt` converting pixels through that timeframe's time scale, so a
+ *  trendline drawn in the gap would persist 1h-derived anchors against `4H`. */
+let loadGen = 0;
+
 async function loadChart(symbol, tf, { fit = true } = {}) {
+  const mine = ++loadGen;
   state.symbol = symbol;
   state.tf = tf;
   syncUi();
+  // A finished ruler measured the bars that are about to be replaced: its price
+  // delta and bar count would be read off different data.
+  if (state.drawTools) state.drawTools.dropRuler();
   // `fit` = a manual load. Pass false to keep the viewer's zoom/pan on a refresh.
   if (fit) setStatus('loading…');
   try {
     const d = await getJSON(`/api/chart?symbol=${encodeURIComponent(symbol)}`
       + `&tf=${encodeURIComponent(tf)}&bars=${BARS}`);
+    if (mine !== loadGen) return;
     // /api/chart gives candle `time` in epoch SECONDS, which is what Lightweight
     // Charts wants — nothing is divided here.
     state.price.setData(d.candles);
@@ -370,7 +384,14 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     const last = d.candles.length ? d.candles[d.candles.length - 1].close : 0;
     const p = priceDecimals(last);
     state.price.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: 10 ** -p } });
-    drawLines(d.snapshot);
+    // Its own try/catch, like loadDrawings below: one malformed overlay line
+    // must not blank the candles and indicators that already loaded fine.
+    let warn = '';
+    try {
+      drawLines(d.snapshot);
+    } catch (e) {
+      warn = `engine lines unavailable: ${e.message}`;
+    }
     // Drop the previous instrument's drawings before the new ones load, so no
     // drag can ever write one symbol's drawing onto another's row.
     state.drawings.detachAll();
@@ -382,11 +403,12 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     if (fit) state.chart.timeScale().fitContent();
     // The server resolves aliases (SOL → SOL-USDT-SWAP); show what it charted.
     if (d.symbol && d.symbol !== state.symbol) { state.symbol = d.symbol; syncUi(); }
-    setStatus('');
+    setStatus(warn, !!warn);
     // Last, and with the symbol the server charted: the drawings table is keyed
     // by the canonical symbol, not by whatever was typed.
     await loadDrawings(d.symbol || symbol, tf);
   } catch (e) {
+    if (mine !== loadGen) return;
     for (const s of [state.price, state.volume, state.volMa, state.rsi, state.rsiMa]) s.setData([]);
     clearLines();
     state.drawings.detachAll();
@@ -399,6 +421,12 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
 state.loadChart = loadChart;
 
 export async function boot() {
+  // The library is one pinned CDN script. If it did not load there is no chart
+  // to build, and buildChart would throw before anything could report why.
+  if (!window.LightweightCharts) {
+    setStatus('charting library did not load — check the network or the CDN', true);
+    return;
+  }
   Object.assign(state, buildChart($('#chart')));
   // One markers handle for the page's lifetime; loads call setMarkers on it.
   state.markers = window.LightweightCharts.createSeriesMarkers(state.price, []);
@@ -415,8 +443,9 @@ export async function boot() {
   }
   const canWrite = !!state.cfg.writes;
   state.drawings = new DrawingStore({ chart: state.chart, series: state.price, readOnly: !canWrite });
-  const tools = attachDrawTools($('#chart'));
-  state.toolbar = attachToolbar($('#rail'), { onTool: (t) => tools.setTool(t), canWrite });
+  state.drawTools = attachDrawTools($('#chart'));
+  state.toolbar = attachToolbar($('#rail'),
+                                { onTool: (t) => state.drawTools.setTool(t), canWrite });
   attachStylePicker();
   const syms = symbolSuggestions(state.cfg);
   $('#symbol-list').innerHTML = syms.map(s => `<option value="${esc(s)}">`).join('');
@@ -443,4 +472,6 @@ export async function boot() {
                   (urlTf && urlTf.tf) || watch.tf || TFS[0].tf);
 }
 
-boot();
+// A module's rejected promise is otherwise silent: without this the page is
+// blank and the console the only clue.
+boot().catch((e) => setStatus(`chart failed to start: ${e.message}`, true));

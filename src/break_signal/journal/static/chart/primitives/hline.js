@@ -26,6 +26,7 @@ export class HLine extends DrawingPrimitive {
   constructor({ points, style } = {}) {
     super({ kind: 'hline', points, style });
     this._axisViews = [new LevelAxisView(this)];
+    this._size = null;               // pane size in media pixels, remembered from render()
   }
 
   static get POINTS() { return 1; }
@@ -45,10 +46,19 @@ export class HLine extends DrawingPrimitive {
     return p ? fmt(p.price, priceDecimals(p.price)) : '';
   }
 
-  /** Full width, so the pointer grabs the level anywhere along its row. */
+  /** Full pane width, so the pointer grabs the level anywhere along its row —
+   *  but no further than the line is actually drawn.
+   *
+   * The price axis renders inside `#chart`, so without the x bound a press on it
+   * within 6px of a level selected the line, took pointer capture and suppressed
+   * the axis's own vertical-rescale gesture. `_size` is remembered from render()
+   * the way Ray does it, so the grabbable region and the visible shape agree.
+   */
   hitTest(x, y) {
     const px = this.pixels();
-    return !!px && Math.abs(y - px[0].y) <= HIT_PX;
+    if (!px) return false;
+    if (this._size && x > this._size.width) return false;
+    return Math.abs(y - px[0].y) <= HIT_PX;
   }
 
   /** A level only ever moves in price; the anchor's ts stays put. */
@@ -57,6 +67,7 @@ export class HLine extends DrawingPrimitive {
   }
 
   render(scope, px) {
+    this._size = scope.mediaSize;
     const y = px[0].y;
     strokeSegment(scope, { x: 0, y }, { x: scope.mediaSize.width, y },
                   { color: this.color(), width: this.lineWidth() });

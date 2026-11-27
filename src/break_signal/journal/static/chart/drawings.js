@@ -46,7 +46,10 @@ export class DrawingStore {
    * never write them back against the new one.
    */
   detachAll() {
-    for (const p of this.items.values()) this.series.detachPrimitive(p);
+    for (const p of this.items.values()) {
+      p._detached = true;
+      this.series.detachPrimitive(p);
+    }
     this.items.clear();
     this.selected = null;
   }
@@ -109,6 +112,11 @@ export class DrawingStore {
     if (!p) return;
     this.items.delete(p.id == null ? p.draftKey : p.id);
     if (this.selected === p) this.selected = null;
+    // detachAll may already have taken this one off the series — commit()'s
+    // stale-generation path lands exactly there — and detachPrimitive twice on
+    // one primitive is not a documented no-op in v5.3.0.
+    if (p._detached) return;
+    p._detached = true;
     this.series.detachPrimitive(p);
   }
 
