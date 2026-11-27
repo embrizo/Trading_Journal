@@ -18,10 +18,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..config import canon_tf
 from . import analytics, memory
 from .db import JournalDB
 from .tools import Tools, json_safe, trade_dict
@@ -31,6 +33,34 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
+
+_PARAM_FIELDS = ("pivot_len", "pivot_len_fine", "max_pivots", "max_age", "look_max", "min_bars",
+                 "min_touches", "max_violations", "atr_valid", "atr_touch", "max_dist", "max_lines",
+                 "atr_break", "vol_mult", "body_min")
+
+
+def _params_dict(params: Any) -> dict:
+    """The engine params the chart's badge shows (same numbers as the Pine badge)."""
+    return {k: getattr(params, k) for k in _PARAM_FIELDS}
+
+
+def _canon_or_raw(tf: Any) -> str:
+    """A timeframe canonicalised for storage, or what was typed if it is unknown.
+
+    ``tf`` is half of the ``drawings`` composite key, so ``1h`` and ``1H`` must
+    not address two different rows — the same canonicalisation ``_sym`` gives the
+    other half. An unknown bar passes through unchanged rather than 400-ing: the
+    table accepts any text and a row stored under an exotic timeframe must stay
+    reachable. Only ``/api/chart``, which has to call ``bar_seconds``, rejects.
+    """
+    raw = str(tf or "").strip()
+    return canon_tf(raw) or raw
+
+
+def _chart_rest(exchange: str):
+    """The exchange REST client for /api/chart; module-level so tests can substitute it."""
+    from ..data import rest as data_rest
+    return data_rest(exchange)
 
 
 def build_app(cfg: "Config", db: JournalDB, notifiers: list[Any], tools: Tools | None = None,
@@ -78,6 +108,12 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
         return web.FileResponse(STATIC / "dashboard.html",
                                 headers={"Cache-Control": "no-cache"})
 
+    async def chart_page(_req):
+        # Same revalidate reasoning as `index` above: the shell is tiny and its
+        # ES modules change with every release, so never let it stick in a cache.
+        return web.FileResponse(STATIC / "chart.html",
+                                headers={"Cache-Control": "no-cache"})
+
     async def api_config(_req):
         # Collect symbols already in the journal for the symbol picker suggestions
         try:
@@ -92,6 +128,8 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
             "aliases": cfg.journal.symbol_aliases,
             "db_symbols": db_syms,
             "writes": bool(cfg.web.write_token),   # the page hides its command bar without this
+            "params": _params_dict(tools.params),
+            "exchange": cfg.exchange,
             "help": HELP,
         })
 
@@ -121,18 +159,25 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
     async def api_chart(req):
         """Candles + engine lines + markers for one (symbol, tf). Needs the exchange."""
         symbol = tools._sym(req.query.get("symbol", "SOL"))
-        tf = req.query.get("tf", "1D")
+        raw_tf = req.query.get("tf", "1D")
+        # snapshot_from_candles reaches bar_seconds(tf), which raises on a bar the
+        # table does not know ("1M", a typo) — and it runs outside the fetch's
+        # try/except, so without this check the page would get a 500 traceback.
+        tf = canon_tf(raw_tf)
+        if tf is None:
+            return respond({"symbol": symbol, "tf": raw_tf,
+                            "error": f"unknown timeframe '{raw_tf}' — try 1H, 4H or 1D"},
+                           status=400)
         bars = min(_int(req, "bars", 300), 1000)
         try:
             import aiohttp
-            from ..data import rest as data_rest
             async with aiohttp.ClientSession() as session:
-                candles = await data_rest(cfg.exchange).fetch_candles(session, symbol, tf, bars)
+                candles = await _chart_rest(cfg.exchange).fetch_candles(session, symbol, tf, bars)
         except Exception as e:  # noqa: BLE001
             return respond({"symbol": symbol, "tf": tf,
                             "error": f"{cfg.exchange.upper()} fetch failed: {e.__class__.__name__}: {e}"},
                            status=502)
-        from .tools import snapshot_from_candles
+        from .tools import indicator_series, snapshot_from_candles
         snap = snapshot_from_candles(symbol, tf, candles, tools.params)
         ohlc = [{"time": int(candles.ts[i]) // 1000, "open": float(candles.open[i]), "high": float(candles.high[i]),
                  "low": float(candles.low[i]), "close": float(candles.close[i]), "volume": float(candles.volume[i])}
@@ -141,7 +186,9 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
         signals = [s.to_dict() for s in db.list_signals(symbol=symbol, tf=tf, since=first_ts, limit=500)]
         trades = [trade_dict(t) for t in db.list_trades(symbol=symbol, tf=tf, since=first_ts)]
         return respond({"symbol": symbol, "tf": tf, "candles": ohlc, "snapshot": snap,
-                        "signals": signals, "trades": trades})
+                        "signals": signals, "trades": trades,
+                        "indicators": indicator_series(candles),
+                        "params": _params_dict(tools.params)})
 
     async def api_watchlist(_req):
         """The editable live-price list: symbols, their cached prices, and alerts."""
@@ -155,18 +202,44 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
             "poll_seconds": cfg.web.watchlist_poll_seconds,
         })
 
+    async def api_drawings(req):
+        """What was drawn on /chart for one (symbol, tf). Read-only, no token."""
+        symbol = req.query.get("symbol", "").strip()
+        symbol = tools._sym(symbol) if symbol else ""
+        tf = _canon_or_raw(req.query.get("tf", ""))
+        if not symbol or not tf:
+            return respond({"error": "symbol and tf required"}, status=400)
+        return respond({"symbol": symbol, "tf": tf, "drawings": db.drawings_for(symbol, tf)})
+
     app.router.add_get("/", index)
+    app.router.add_get("/chart", chart_page)
     app.router.add_get("/api/config", api_config)
     app.router.add_get("/api/summary", api_summary)
     app.router.add_get("/api/trades", api_trades)
     app.router.add_get("/api/signals", api_signals)
     app.router.add_get("/api/chart", api_chart)
     app.router.add_get("/api/watchlist", api_watchlist)
+    app.router.add_get("/api/drawings", api_drawings)
+    # /chart's ES modules, served as-is (no build step). show_index and
+    # follow_symlinks stay off so nothing outside STATIC is reachable.
+    app.router.add_static("/static/", STATIC, show_index=False, follow_symlinks=False)
+
+    async def static_no_cache(request, response):
+        # add_static sends only ETag/Last-Modified, which lets a browser cache a
+        # module heuristically: after a release /chart would revalidate while its
+        # JS silently did not, loading the new page against stale modules. Same
+        # revalidate rule as `index` and `chart_page`, applied to their assets.
+        if request.path.startswith("/static/"):
+            response.headers.setdefault("Cache-Control", "no-cache")
+
+    app.on_response_prepare.append(static_no_cache)
     if cfg.web.write_token:
         app.router.add_post("/api/do", _make_write_handler(cfg, tools, respond))
         app.router.add_post("/api/watchlist", _make_watchlist_handler(cfg, db, respond))
         app.router.add_post("/api/alerts", _make_alerts_handler(cfg, db, respond))
-        log.info("web: writes enabled at /api/do, /api/watchlist, /api/alerts (token required)")
+        app.router.add_post("/api/drawings", _make_drawings_handler(cfg, db, tools, respond))
+        log.info("web: writes enabled at /api/do, /api/watchlist, /api/alerts, /api/drawings "
+                 "(token required)")
 
 
 HELP = """add <SYM> [<tf>] long|short <entry> [sl x] [tp x] [size x] [risk x[%]] [#tags] [-- reason]
@@ -354,6 +427,96 @@ def _make_alerts_handler(cfg: "Config", db: JournalDB, respond):
             return respond({"error": f"bad request: {e}"}, status=400)
         log.info("web: alerts %s", msg)
         return respond({"ok": True, "message": msg, "alerts": db.alerts_all()})
+
+    return handler
+
+
+DRAWING_KINDS = ("trendline", "hline", "ray", "rect", "fib", "text")
+
+
+def _check_points(points: Any) -> list[dict]:
+    """A non-empty list of {"ts", "price"} with real numbers, or ValueError naming `points`."""
+    if not isinstance(points, list) or not points:
+        raise ValueError("points must be a non-empty list of {ts, price}")
+    for p in points:
+        if not isinstance(p, dict):
+            raise ValueError("points must be a non-empty list of {ts, price}")
+        for k in ("ts", "price"):
+            v = p.get(k)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                raise ValueError(f"points[].{k} must be a finite number")
+    return points
+
+
+def _make_drawings_handler(cfg: "Config", db: JournalDB, tools: Tools, respond):
+    """POST /api/drawings — add / update / remove / clear chart drawings (token).
+
+    Drawings are page state, not journal records, so this talks to the DB directly
+    like the watchlist and alerts handlers (no trade invariants to protect).
+    """
+    token = cfg.web.write_token
+
+    async def handler(req):
+        if _bad_token(req, token):
+            return respond({"error": "forbidden — wrong or missing X-Journal-Token"}, status=403)
+        try:
+            body = json.loads(await req.text() or "{}") or {}
+        except json.JSONDecodeError:
+            return respond({"error": "body must be JSON"}, status=400)
+        if not isinstance(body, dict):
+            return respond({"error": "body must be a JSON object"}, status=400)
+        action = str(body.get("action", "")).lower()
+        extra: dict[str, Any] = {}
+        try:
+            if action in ("add", "clear"):
+                raw_sym, raw_tf = body.get("symbol", ""), body.get("tf", "")
+                if not isinstance(raw_sym, str) or not isinstance(raw_tf, str):
+                    return respond({"error": "symbol and tf must be strings"}, status=400)
+                symbol = tools._sym(raw_sym.strip()) if raw_sym.strip() else ""
+                tf = _canon_or_raw(raw_tf)
+                if not symbol:
+                    return respond({"error": "symbol required"}, status=400)
+                if not tf:
+                    return respond({"error": "tf required"}, status=400)
+                if action == "add":
+                    kind = str(body.get("kind", "")).strip().lower()
+                    if kind not in DRAWING_KINDS:
+                        return respond({"error": f"kind must be one of {'|'.join(DRAWING_KINDS)}"},
+                                       status=400)
+                    points = _check_points(body.get("points"))
+                    style = body.get("style")
+                    if style is not None and not isinstance(style, dict):
+                        return respond({"error": "style must be an object"}, status=400)
+                    extra["id"] = db.drawing_add(symbol, tf, kind, points, style)
+                    msg = f"drawing #{extra['id']}: {symbol} {tf} {kind}"
+                else:
+                    n = db.drawings_clear(symbol, tf)
+                    msg = f"cleared {n} drawings on {symbol} {tf}"
+            elif action in ("update", "remove"):
+                did = int(body["id"])
+                points, style = body.get("points"), body.get("style")
+                if action == "update":
+                    if points is None and style is None:
+                        return respond({"error": "update needs points and/or style"}, status=400)
+                    if points is not None:
+                        points = _check_points(points)
+                    if style is not None and not isinstance(style, dict):
+                        return respond({"error": "style must be an object"}, status=400)
+                row = db.conn.execute("SELECT symbol, tf FROM drawings WHERE id=?", (did,)).fetchone()
+                if row is None:
+                    return respond({"error": f"no drawing #{did}"}, status=404)
+                symbol, tf = row[0], row[1]
+                if action == "remove":
+                    db.drawing_remove(did)
+                else:
+                    db.drawing_update(did, points, style)
+                msg = f"{action} drawing #{did}"
+            else:
+                return respond({"error": "action must be add|update|remove|clear"}, status=400)
+        except (KeyError, TypeError, ValueError) as e:
+            return respond({"error": f"bad request: {e}"}, status=400)
+        log.info("web: drawings %s", msg)
+        return respond({"ok": True, **extra, "drawings": db.drawings_for(symbol, tf)})
 
     return handler
 

@@ -1,0 +1,288 @@
+import asyncio
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+from yarl import URL
+
+from break_signal.config import Config, Watch
+from break_signal.journal import web as WEB
+from break_signal.journal.db import JournalDB
+from break_signal.journal.tools import Tools
+
+LWC = "lightweight-charts@5.3.0"
+
+
+def _app():
+    cfg = Config(watches=[Watch(symbol="PEPE-USDT-SWAP", timeframe="1H")], web={"enabled": True})
+    db = JournalDB(":memory:")
+    return WEB.build_app(cfg, db, [], Tools(db, cfg)), db
+
+
+def test_chart_page_served_and_pinned_to_v5():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.get("/chart")
+            assert r.status == 200
+            body = await r.text()
+            assert LWC in body, "library must be pinned to the verified 5.3.0 build"
+            assert "no-cache" in r.headers.get("Cache-Control", "")
+            assert 'type="module"' in body
+            # v4 call forms must not survive anywhere on this page
+            for dead in ("addCandlestickSeries", "addLineSeries", "addHistogramSeries"):
+                assert dead not in body
+            # the dashboard is untouched by this task
+            assert (await c.get("/")).status == 200
+
+    asyncio.run(go())
+    db.close()
+
+
+@pytest.mark.parametrize("path", [
+    "/static/chart/api.js", "/static/chart/format.js",
+    "/static/chart/panes.js", "/static/chart/main.js", "/static/chart/legend.js",
+])
+def test_modules_are_served_as_javascript(path):
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.get(path)
+            assert r.status == 200, path
+            assert "javascript" in r.headers.get("Content-Type", "")
+            # the page revalidates; its modules must too, or a release ships new
+            # HTML against stale JS
+            assert "no-cache" in r.headers.get("Cache-Control", ""), path
+            assert "export" in await r.text()
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_served_modules_keep_the_v5_and_units_contract():
+    """Source-text guards on the served bytes — there is no JS test harness here."""
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            async def text(path):
+                r = await c.get(path)
+                assert r.status == 200, path
+                return await r.text()
+
+            # v5 builds every series through addSeries(); the v4 helpers are gone
+            panes = await text("/static/chart/panes.js")
+            assert "addSeries(" in panes
+            for dead in ("addCandlestickSeries", "addLineSeries", "addHistogramSeries", ".setMarkers("):
+                assert dead not in panes, dead
+
+            # candle and indicator times arrive in SECONDS — never divide them
+            main = await text("/static/chart/main.js")
+            for div in ("/1000", "/ 1000"):
+                assert div not in main, div
+            # ...while the millisecond fields cross the unit boundary in one named place
+            assert "msToSec" in main
+            fmt_js = await text("/static/chart/format.js")
+            assert "export function msToSec" in fmt_js
+
+            # priceDecimals mirrors Python price_decimals and PEPE cannot be
+            # charted on this machine, so the client half rests on these bytes.
+            # Pin the mirror's shape, not just a four-character substring: with
+            # only `"0.001" in fmt`, flipping `? 3 : 4` to `? 4 : 3` ships green.
+            fmt = await text("/static/chart/format.js")
+            assert "Math.floor(Math.log10(price))" in fmt
+            assert "price >= 0.001 && price < 1 ? 3 : 4" in fmt
+            assert "Math.max(2, Math.min(12, digits - exp))" in fmt
+
+    asyncio.run(go())
+    db.close()
+
+
+@pytest.mark.parametrize("path", [
+    # pre-encoded so the dots survive the client: a plain "/static/../../config.py"
+    # is normalised to "/config.py" before it is ever sent, and proves nothing.
+    "/static/%2e%2e/%2e%2e/config.py",
+    "/static/..%2f..%2fconfig.py",
+    "/static/chart/%2e%2e/%2e%2e/%2e%2e/config.py",
+])
+def test_static_route_does_not_escape_the_static_dir(path):
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.get(URL(path, encoded=True))
+            assert r.status in (403, 404), f"{path} -> {r.status}"
+            # nothing from outside STATIC may come back, whatever the status
+            assert "WebCfg" not in await r.text()   # a class only config.py defines
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_page_builds_three_panes_with_rsi_bands():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            js = await (await c.get("/static/chart/panes.js")).text()
+            assert js.count("addPane()") == 2, "price + volume + RSI = two extra panes"
+            assert "setStretchFactor" in js
+            assert "HistogramSeries" in js and "LineSeries" in js
+            # RSI guide lines at the standard 30/70, drawn as price lines not series
+            assert "createPriceLine" in js and "70" in js and "30" in js
+            main = await (await c.get("/static/chart/main.js")).text()
+            for key in ("rsi14", "rsi_sma14", "vol_sma20"):
+                assert key in main, f"{key} must be consumed by the page"
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_legend_and_overlays_are_wired():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            leg = await (await c.get("/static/chart/legend.js")).text()
+            assert "subscribeCrosshairMove" in leg
+            assert "seriesData" in leg
+            main = await (await c.get("/static/chart/main.js")).text()
+            # engine lines + stored markers, as the dashboard already draws them
+            assert "snapshot" in main and "createSeriesMarkers" in main
+            assert "setMarkers" in main
+            assert "anchor_ts" in main and "last_ts" in main
+            assert "params" in main, "indicator badge reads /api/chart params"
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_drawing_modules_implement_the_v5_primitive_contract():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            base = await (await c.get("/static/chart/primitives/base.js")).text()
+            for hook in ("paneViews", "updateAllViews", "attached", "detached"):
+                assert hook in base, f"primitive must implement {hook}"
+            assert "hitTest" in base and "distanceToSegment" in base
+            # Review Focus 4 — must not rely on timeToCoordinate alone
+            assert "logicalToCoordinate" in base, "needs a past-the-last-bar fallback"
+            # attachPrimitive schedules no frame of its own in v5: the primitive
+            # must ask from attached(), or every drawing adopted after a symbol
+            # switch is attached and invisible — a browser-only failure nothing
+            # else here can catch. Pin the call site, not just the method name.
+            attached_body = base.split("attached({", 1)[-1].split("detached()", 1)[0]
+            assert "requestUpdate()" in attached_body, "attached() must ask for a repaint"
+            # the named ms<->s boundary; its absence means a bare *1000 crept back
+            assert "secToMs" in base, "epoch seconds leave through one named helper"
+            store = await (await c.get("/static/chart/drawings.js")).text()
+            assert "attachPrimitive" in store and "detachPrimitive" in store
+            assert "detachAll" in store and "KINDS" in store
+            assert "/api/drawings" in store
+            # Review Focus 3, the re-entrant half: two loads can overlap, so rows
+            # a fetch started for one instrument must not be adopted onto another.
+            # Pin the guard expression — load() and commit() both carry it.
+            assert store.count("this._gen !== mine") == 2, "load and commit both guard"
+            main = await (await c.get("/static/chart/main.js")).text()
+            assert "detachAll" in main, "Review Focus 3 — reload must clear the old symbol"
+            for mod in ("primitives/trendline.js", "primitives/hline.js", "toolbar.js"):
+                r = await c.get(f"/static/chart/{mod}")
+                assert r.status == 200, mod
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_chart_page_has_the_left_rail():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            body = await (await c.get("/chart")).text()
+            for tool in ("cursor", "trendline", "hline"):
+                assert f'data-tool="{tool}"' in body, tool
+
+    asyncio.run(go())
+    db.close()
+
+
+@pytest.mark.parametrize("mod", ["ray", "rect", "fib", "text", "measure"])
+def test_every_tool_module_is_served(mod):
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.get(f"/static/chart/primitives/{mod}.js")
+            assert r.status == 200
+            assert "extends DrawingPrimitive" in await r.text()
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_fib_levels_and_measure_is_transient():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            fib = await (await c.get("/static/chart/primitives/fib.js")).text()
+            for lvl in ("0.236", "0.382", "0.5", "0.618", "0.786"):
+                assert lvl in fib, lvl
+            store = await (await c.get("/static/chart/drawings.js")).text()
+            for kind in ("trendline", "hline", "ray", "rect", "fib", "text"):
+                assert kind in store, kind
+            # measure must not be in the persisted registry - the DB CHECK rejects it
+            assert "measure" not in store
+            body = await (await c.get("/chart")).text()
+            for tool in ("ray", "rect", "fib", "text", "measure"):
+                assert f'data-tool="{tool}"' in body, tool
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_read_only_mode_is_declared_to_the_page():
+    cfg = Config(watches=[Watch(symbol="PEPE-USDT-SWAP", timeframe="1H")],
+                 web={"enabled": True, "write_token": ""})
+    db = JournalDB(":memory:")
+    app = WEB.build_app(cfg, db, [], Tools(db, cfg))
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            assert (await (await c.get("/api/config")).json())["writes"] is False
+            tb = await (await c.get("/static/chart/toolbar.js")).text()
+            assert "canWrite" in tb
+            assert "read-only — set web.write_token" in tb
+            store = await (await c.get("/static/chart/drawings.js")).text()
+            assert "readOnly" in store
+            # the flag must actually guard the write paths, not merely exist
+            for fn in ("add", "update", "remove", "clear", "commit"):
+                assert f"async {fn}(" in store
+            for sig in ("async add(", "async update(", "async remove(", "async clear("):
+                body = store.split(sig, 1)[1].split("{", 1)[1][:80]
+                assert "if (this.readOnly) return false;" in body, sig
+            # commit() is the live creation path — main.js calls draft() then
+            # commit() and never add() — and its guard reads differently, so the
+            # loop above would not have covered it.
+            commit = store.split("async commit(", 1)[1].split("{", 1)[1][:120]
+            assert "if (this.readOnly)" in commit and "return false;" in commit
+            # one drawing's writes are serialised
+            assert "_chain" in store
+            # drawings must still be fetched for display when writes are off
+            assert (await c.get("/api/drawings?symbol=PEPE-USDT-SWAP&tf=1H")).status == 200
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_keyboard_shortcuts_documented_on_the_page():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            main = await (await c.get("/static/chart/main.js")).text()
+            assert "Delete" in main and "Escape" in main
+
+    asyncio.run(go())
+    db.close()

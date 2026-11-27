@@ -40,7 +40,13 @@ def test_page_and_api(setup):
     async def go():
         async with TestClient(TestServer(app)) as c:
             r = await c.get("/")
-            assert r.status == 200 and "Break Signal" in await r.text() and "lightweight-charts" in await r.text()
+            body = await r.text()
+            assert r.status == 200 and "Break Signal" in body and "lightweight-charts@5.3.0" in body
+            for gone in ("addCandlestickSeries", "addLineSeries", "addHistogramSeries"):
+                assert gone not in body                     # v5 removed the per-type helpers
+            assert "createSeriesMarkers(candles" in body    # v5 markers API, on the candle series
+            assert "candleMarkers.setMarkers(" in body      # ...through the handle it returns
+            assert "candles.setMarkers(" not in body        # never the v4 series method, which is gone
             # the page must revalidate, or an updated dashboard keeps serving the old UI
             assert "no-cache" in r.headers.get("Cache-Control", "")
             conf = await (await c.get("/api/config")).json()

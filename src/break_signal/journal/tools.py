@@ -136,6 +136,43 @@ def snapshot_from_candles(symbol: str, tf: str, candles: Candles, params: Params
     })
 
 
+def price_decimals(price: float) -> int:
+    """Decimals needed to show ``price`` with ~5 significant digits, clamped to [2, 12].
+
+    Server-side source of truth for price precision (``format.js`` mirrors it).
+    Prices in [0.001, 1) get one digit less (4), the usual exchange display for
+    sub-dollar coins: 0.7109, 0.06400, 0.006416."""
+    if not math.isfinite(price) or price <= 0:
+        return 2
+    exp = math.floor(math.log10(price))
+    digits = 3 if 0.001 <= price < 1 else 4
+    return max(2, min(12, digits - exp))
+
+
+def indicator_series(candles: Candles) -> dict[str, list[dict]]:
+    """CALC: RSI14, its SMA14 and volume SMA20 as chart-ready ``{time, value}`` points.
+
+    ``time`` is epoch SECONDS (matching ``/api/chart`` candle times, unlike the
+    millisecond ``anchor_ts``/``last_ts`` in :func:`snapshot_from_candles`).
+    Warm-up bars (NaN) are dropped, so each list is ascending and finite."""
+    rsi = indicators.rsi(candles.close, 14)
+    # sma() is a cumulative-sum: one leading NaN would poison every later value,
+    # so average only RSI's defined tail and re-pad the warm-up with NaN.
+    rsi_ma = np.full(len(rsi), np.nan)
+    first = int(np.argmax(np.isfinite(rsi))) if np.isfinite(rsi).any() else len(rsi)
+    rsi_ma[first:] = indicators.sma(rsi[first:], 14)
+    series = {
+        "rsi14": rsi,
+        "rsi_sma14": rsi_ma,
+        "vol_sma20": indicators.sma(candles.volume, 20),
+    }
+    return {
+        key: [{"time": int(candles.ts[i]) // 1000, "value": float(v)}
+              for i, v in enumerate(arr) if math.isfinite(v)]
+        for key, arr in series.items()
+    }
+
+
 class Tools:
     def __init__(self, db: JournalDB, cfg: Config | None = None):
         self.db = db
@@ -188,6 +225,12 @@ class Tools:
     def list_rules(self) -> list[dict]:
         """FACT: the trader's structured rules."""
         return rules.list_rules(self.db)
+
+    def drawings(self, symbol: str, tf: str) -> dict:
+        """FACT: what the trader drew by hand on the /chart page for this symbol + tf."""
+        sym = self._sym(symbol)
+        rows = self.db.drawings_for(sym, tf)
+        return {"symbol": sym, "tf": tf, "n": len(rows), "drawings": rows}
 
     # ── CALC ────────────────────────────────────────────────────────────
     def stats(self, period: str = "all", symbol: str | None = None, tf: str | None = None,

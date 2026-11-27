@@ -1,0 +1,477 @@
+// Boot and wiring for the /chart page: build the chart, read the URL, load candles,
+// switch timeframes. Everything else lives in api.js / format.js / panes.js.
+
+import { getJSON } from './api.js';
+import { priceDecimals, msToSec, fmt } from './format.js';
+import { buildChart, volumeData } from './panes.js';
+import { attachLegend } from './legend.js';
+import { DrawingStore } from './drawings.js';
+import { attachToolbar } from './toolbar.js';
+import { TextNote } from './primitives/text.js';
+import { Measure } from './primitives/measure.js';
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+const TFS = [{ label: '1h', tf: '1H' }, { label: '4h', tf: '4H' }, { label: 'D', tf: '1D' }];
+const FALLBACK_SYMBOL = 'SOL-USDT-SWAP';
+const BARS = 500;
+
+/** Page state. Later tasks hang their own series and tools off this object. */
+export const state = { chart: null, price: null, panes: null, cfg: {}, symbol: '', tf: '',
+                       lineSeries: [], markers: null, legend: null,
+                       drawings: null, toolbar: null, drawTools: null };
+
+const RES = '#e9c46a';
+const SUP = '#4cc9f0';
+const UP = '#2a9d8f';
+const DN = '#e76f51';
+const ACCENT = '#a78bfa';
+
+/** Drop the previous load's engine lines (one two-point series each). */
+function clearLines() {
+  for (const s of state.lineSeries) state.chart.removeSeries(s);
+  state.lineSeries = [];
+}
+
+/** Engine support/resistance trendlines from the snapshot. anchor_ts / last_ts are ms. */
+function drawLines(snapshot) {
+  clearLines();
+  const LC = window.LightweightCharts;
+  for (const ln of (snapshot && snapshot.lines) || []) {
+    const s = state.chart.addSeries(LC.LineSeries, {
+      color: ln.side === 'resistance' ? RES : SUP, lineWidth: 1,
+      lastValueVisible: false, priceLineVisible: false,
+    }, 0);
+    s.setData([{ time: msToSec(ln.anchor_ts), value: ln.anchor_value },
+               { time: msToSec(ln.last_ts), value: ln.value }]);
+    state.lineSeries.push(s);
+  }
+}
+
+/** Stored breakout signals and journaled trades as markers. All *_ts fields are ms. */
+function buildMarkers(signals, trades) {
+  const markers = [];
+  for (const s of signals || []) {
+    const up = s.event === 'break_up';
+    markers.push({ time: msToSec(s.candle_ts), position: up ? 'belowBar' : 'aboveBar',
+      color: up ? UP : DN, shape: up ? 'arrowUp' : 'arrowDown', text: `#${s.id} ${s.source}` });
+  }
+  for (const t of trades || []) {
+    if (t.opened_ts) markers.push({ time: msToSec(t.opened_ts), position: 'belowBar',
+      color: ACCENT, shape: 'circle', text: `#${t.id} ${t.direction}` });
+    if (t.closed_ts) markers.push({ time: msToSec(t.closed_ts), position: 'aboveBar',
+      color: t.r_multiple >= 0 ? UP : DN, shape: 'square', text: `#${t.id} ${fmt(t.r_multiple)}R` });
+  }
+  return markers.sort((a, b) => a.time - b.time);
+}
+
+function setStatus(msg, isErr = false) {
+  const el = $('#status');
+  el.textContent = msg || '';
+  el.classList.toggle('err', isErr);
+}
+
+/** Active timeframe button, header line and the linkable URL — all from `state`. */
+function syncUi() {
+  $('#tfs').innerHTML = TFS.map(t =>
+    `<button data-tf="${t.tf}"${t.tf === state.tf ? ' class="on"' : ''}>${t.label}</button>`).join('');
+  const ex = String(state.cfg.exchange || '').toUpperCase();
+  $('#hdr').textContent = [state.symbol, state.tf, ex].filter(Boolean).join(' · ');
+  if ($('#symbol').value !== state.symbol) $('#symbol').value = state.symbol;
+  const q = new URLSearchParams({ symbol: state.symbol, tf: state.tf });
+  history.replaceState(null, '', `${location.pathname}?${q}`);
+}
+
+/** Symbol suggestions: watches first, then aliases (both sides) and journal history. */
+function symbolSuggestions(cfg) {
+  const syms = [...new Set([
+    ...(cfg.watches || []).map(w => w.symbol),
+    ...Object.keys(cfg.aliases || {}),
+    ...Object.values(cfg.aliases || {}),
+    ...(cfg.db_symbols || []),
+  ])].filter(Boolean);
+  return syms.length ? syms : [FALLBACK_SYMBOL];
+}
+
+/** Stored drawings for the instrument just charted.
+ *
+ * Separate try/catch: a drawings failure (no token, a 400) must report itself
+ * without blanking the candles that already loaded fine.
+ */
+async function loadDrawings(symbol, tf) {
+  try {
+    await state.drawings.load(symbol, tf);
+  } catch (e) {
+    setStatus(`drawings unavailable: ${e.message}`, true);
+  }
+}
+
+const SWATCHES = ['#e9c46a', '#4cc9f0', '#2a9d8f', '#e76f51', '#a78bfa', '#d7dae0'];
+const WIDTHS = [1, 2, 3];
+
+/** The colour / width picker: visible while a saved drawing is selected and
+ *  writes are on, and it writes through `store.update(id, null, style)`. */
+function syncPicker() {
+  const el = $('#style');
+  const store = state.drawings;
+  const sel = store && store.selected;
+  const show = !!sel && sel.id != null && !store.readOnly;
+  el.classList.toggle('show', show);
+  if (!show) return;
+  const cur = sel.color().toLowerCase();
+  const w = sel.lineWidth();
+  el.innerHTML = SWATCHES.map(c =>
+    `<button class="sw${c === cur ? ' on' : ''}" data-color="${c}" style="background:${c}" title="colour"></button>`).join('')
+    + WIDTHS.map(n =>
+    `<button class="wd${n === w ? ' on' : ''}" data-width="${n}" title="width ${n}"><i style="height:${n}px"></i></button>`).join('');
+}
+
+function attachStylePicker() {
+  $('#style').addEventListener('click', async (e) => {
+    const b = e.target.closest('button');
+    const sel = state.drawings.selected;
+    if (!b || !sel || sel.id == null) return;
+    const style = b.dataset.color ? { color: b.dataset.color } : { width: Number(b.dataset.width) };
+    try {
+      await state.drawings.update(sel.id, null, style);
+    } catch (err) {
+      setStatus(`style not saved: ${err.message}`, true);
+    }
+    syncPicker();
+  });
+}
+
+/** The drawing pointer state machine over the price pane.
+ *
+ * With a tool chosen, the first press starts a draft the pointer previews, and
+ * the release after a drag — or the next press, for a click-click — commits it
+ * and hands the rail back to `cursor`. With `cursor`, a press selects what is
+ * under it and drags either one handle or the whole object; the write happens
+ * once, on release, never per mouse-move. `Delete` removes the selection.
+ *
+ * Returns `{setTool}` for the rail to call; the rail is the only thing that
+ * changes the active tool.
+ */
+function attachDrawTools(el) {
+  const store = state.drawings;
+  let tool = 'cursor';
+  let draft = null;     // {prim, from} while a new drawing is being placed
+  let drag = null;      // {prim, handle, last, before} while one is being moved
+  let ruler = null;     // the finished Measure on screen, if any: transient, never saved
+
+  const fail = (e) => setStatus(`drawing not saved: ${e.message}`, true);
+  const anchorsOf = (p) => JSON.stringify(p.toJSON().points);
+
+  /** Pointer position in the chart's own pixel space: #chart has no padding, so
+   *  the container's top-left is the price pane's origin. */
+  function at(e) {
+    const r = el.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  /** Drawings belong to the price pane only; ignore presses in volume or RSI. */
+  function inPricePane(y) {
+    const pane = (state.chart.panes() || [])[0];
+    const h = pane && typeof pane.getHeight === 'function' ? pane.getHeight() : null;
+    return h === null || y <= h;
+  }
+
+  /** Freeze the chart's own pan/zoom while the pointer is drawing or dragging,
+   *  so it moves the drawing and not the viewport. */
+  function setInteractive(on) {
+    state.chart.applyOptions({ handleScroll: on, handleScale: on });
+  }
+
+  /** A Measure rides the series directly; everything else belongs to the store. */
+  function release(prim) {
+    if (prim instanceof Measure) state.price.detachPrimitive(prim);
+    else store.discard(prim);
+  }
+
+  function dropRuler() {
+    if (ruler) release(ruler);
+    ruler = null;
+  }
+
+  function cancelDraft() {
+    if (draft) release(draft.prim);
+    draft = null;
+  }
+
+  async function commitDraft() {
+    const d = draft;
+    draft = null;
+    state.toolbar.set('cursor');
+    if (!d) return;
+    if (d.prim instanceof Measure) { ruler = d.prim; return; }
+    try {
+      await store.commit(d.prim);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  /** Carry every anchor the pointer has not fixed yet to `pt` — the live preview. */
+  function preview(pt) {
+    if (!draft) return;
+    for (let i = draft.placed; i < draft.prim.points.length; i++) draft.prim.movePoint(i, pt);
+  }
+
+  /** A press — or the release of a press-drag — with a tool chosen: fix the next
+   *  anchor where the pointer is, and commit once the kind has all of them.
+   *
+   * One anchor per press, for a kind of any arity: a level is finished by its
+   * first press, a trendline by its second, and a three-anchor kind Task 8 adds
+   * needs no change here.
+   */
+  function place(p) {
+    // The ruler is the one tool that never writes, so it works read-only too.
+    if (store.readOnly && tool !== 'measure') return;
+    const pt = store.pointAt(p.x, p.y);
+    if (!pt) return;                       // off scale: this press places nothing
+    if (!draft) {
+      const rule = tool === 'measure';
+      const need = rule ? Measure.POINTS : store.anchors(tool);
+      if (!need) return;
+      let style;
+      if (tool === 'text') {
+        const text = TextNote.ask();
+        if (!text) return;                 // cancelled: the tool stays armed
+        style = { text };
+      }
+      // Every anchor starts stacked on the press; the pointer then carries the
+      // ones it has not fixed yet.
+      const pts = Array.from({ length: need }, () => ({ ...pt }));
+      let prim;
+      if (rule) {
+        prim = new Measure({ points: pts });
+        state.price.attachPrimitive(prim);
+      } else {
+        prim = store.draft(tool, pts, style);
+      }
+      draft = { prim, from: p, placed: 0 };
+    }
+    // The press is where the anchor lands, not merely where the preview happened
+    // to stop: a click-click with no mouse travel between the presses would
+    // otherwise leave two anchors stacked on one spot.
+    preview(pt);
+    draft.placed += 1;
+    draft.from = p;
+    if (draft.placed >= draft.prim.points.length) commitDraft();
+  }
+
+  async function endDrag() {
+    const d = drag;
+    drag = null;
+    setInteractive(tool === 'cursor');
+    if (!d || d.prim.id == null || anchorsOf(d.prim) === d.before) return;
+    try {
+      await store.update(d.prim.id);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    dropRuler();                           // the next click clears a measure readout
+    const p = at(e);
+    if (!inPricePane(p.y)) return;
+    if (tool !== 'cursor') { place(p); return; }
+    const hit = store.at(p.x, p.y);
+    store.select(hit);
+    syncPicker();
+    if (!hit) return;                      // empty space: leave the pan to the chart
+    if (store.readOnly) return;            // selectable, but never movable: a drag would write
+    const last = store.pointAt(p.x, p.y);
+    if (!last) return;
+    drag = { prim: hit, handle: hit.hitHandle(p.x, p.y), last, before: anchorsOf(hit) };
+    setInteractive(false);
+    el.setPointerCapture(e.pointerId);
+    // preventDefault below keeps the press from reaching the chart's own pan —
+    // but it also suppresses the focus change, which would leave the caret in
+    // the symbol box and send the Delete that follows there instead of here.
+    if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+    e.preventDefault();
+  });
+
+  el.addEventListener('pointermove', (e) => {
+    // Cheapest test first: pointAt goes through series.data(), which copies every
+    // bar on screen, and an idle pointer has nothing to move.
+    if (!draft && !drag) return;
+    const p = at(e);
+    const pt = store.pointAt(p.x, p.y);
+    if (!pt) return;
+    if (draft) { preview(pt); return; }
+    if (drag.handle >= 0) drag.prim.movePoint(drag.handle, pt);
+    else drag.prim.moveBy(pt.ts - drag.last.ts, pt.price - drag.last.price);
+    drag.last = pt;
+  });
+
+  el.addEventListener('pointerup', (e) => {
+    if (drag) { endDrag(); return; }
+    // A press-drag-release fixes the next anchor in one gesture; a press that did
+    // not travel leaves it to the following press, so a click-click also works.
+    const p = at(e);
+    if (draft && Math.hypot(p.x - draft.from.x, p.y - draft.from.y) > 4) place(p);
+  });
+  el.addEventListener('pointercancel', () => { if (drag) endDrag(); });
+
+  // Shortcuts. Escape abandons a drawing in progress and returns to the cursor
+  // (or, already there, just deselects); Delete / Backspace removes the selection.
+  window.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if (e.key === 'Escape') {
+      cancelDraft();
+      dropRuler();
+      state.toolbar.set('cursor');
+      store.select(null);
+      syncPicker();
+      return;
+    }
+    if (e.key !== 'Delete' && e.key !== 'Backspace') return;
+    if (store.readOnly) return;
+    const sel = store.selected;
+    if (!sel || sel.id == null) return;
+    e.preventDefault();
+    store.remove(sel.id).then(syncPicker, fail);
+  });
+
+  function setTool(next) {
+    dropRuler();
+    cancelDraft();
+    tool = next || 'cursor';
+    el.style.cursor = tool === 'cursor' ? '' : 'crosshair';
+    setInteractive(tool === 'cursor');
+  }
+
+  return { setTool, dropRuler };
+}
+
+/** Bumped by every load. A response is applied only while it is still the newest
+ *  one asked for: two quick timeframe clicks would otherwise let the older
+ *  response paint its candles under the newer header — and, worse, leave
+ *  `store.pointAt` converting pixels through that timeframe's time scale, so a
+ *  trendline drawn in the gap would persist 1h-derived anchors against `4H`. */
+let loadGen = 0;
+
+async function loadChart(symbol, tf, { fit = true } = {}) {
+  const mine = ++loadGen;
+  state.symbol = symbol;
+  state.tf = tf;
+  syncUi();
+  // A finished ruler measured the bars that are about to be replaced: its price
+  // delta and bar count would be read off different data.
+  if (state.drawTools) state.drawTools.dropRuler();
+  // `fit` = a manual load. Pass false to keep the viewer's zoom/pan on a refresh.
+  if (fit) setStatus('loading…');
+  try {
+    const d = await getJSON(`/api/chart?symbol=${encodeURIComponent(symbol)}`
+      + `&tf=${encodeURIComponent(tf)}&bars=${BARS}`);
+    if (mine !== loadGen) return;
+    // /api/chart gives candle `time` in epoch SECONDS, which is what Lightweight
+    // Charts wants — nothing is divided here.
+    state.price.setData(d.candles);
+    // Indicator arrays start later than the candles (warm-up is dropped server-side)
+    // and may be absent on a short backfill: an empty series is fine, a throw is not.
+    const ind = d.indicators || {};
+    state.volume.setData(volumeData(d.candles));
+    state.volMa.setData(ind.vol_sma20 || []);
+    state.rsi.setData(ind.rsi14 || []);
+    state.rsiMa.setData(ind.rsi_sma14 || []);
+    const last = d.candles.length ? d.candles[d.candles.length - 1].close : 0;
+    const p = priceDecimals(last);
+    state.price.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: 10 ** -p } });
+    // Its own try/catch, like loadDrawings below: one malformed overlay line
+    // must not blank the candles and indicators that already loaded fine.
+    let warn = '';
+    try {
+      drawLines(d.snapshot);
+    } catch (e) {
+      warn = `engine lines unavailable: ${e.message}`;
+    }
+    // Drop the previous instrument's drawings before the new ones load, so no
+    // drag can ever write one symbol's drawing onto another's row.
+    state.drawings.detachAll();
+    syncPicker();
+    state.markers.setMarkers(buildMarkers(d.signals, d.trades));
+    state.legend.setCandles(d.candles);
+    // Badge: the engine params in the engine's own order, like the Pine badge.
+    state.legend.setBadge(['BreakSignal', ...Object.values(d.params || {})].join(' '));
+    if (fit) state.chart.timeScale().fitContent();
+    // The server resolves aliases (SOL → SOL-USDT-SWAP); show what it charted.
+    if (d.symbol && d.symbol !== state.symbol) { state.symbol = d.symbol; syncUi(); }
+    setStatus(warn, !!warn);
+    // Last, and with the symbol the server charted: the drawings table is keyed
+    // by the canonical symbol, not by whatever was typed.
+    await loadDrawings(d.symbol || symbol, tf);
+  } catch (e) {
+    if (mine !== loadGen) return;
+    for (const s of [state.price, state.volume, state.volMa, state.rsi, state.rsiMa]) s.setData([]);
+    clearLines();
+    state.drawings.detachAll();
+    syncPicker();
+    state.markers.setMarkers([]);
+    state.legend.setCandles([]);
+    setStatus(`chart unavailable: ${e.message}`, true);
+  }
+}
+state.loadChart = loadChart;
+
+export async function boot() {
+  // The library is one pinned CDN script. If it did not load there is no chart
+  // to build, and buildChart would throw before anything could report why.
+  if (!window.LightweightCharts) {
+    setStatus('charting library did not load — check the network or the CDN', true);
+    return;
+  }
+  Object.assign(state, buildChart($('#chart')));
+  // One markers handle for the page's lifetime; loads call setMarkers on it.
+  state.markers = window.LightweightCharts.createSeriesMarkers(state.price, []);
+  state.legend = attachLegend({ chart: state.chart, price: state.price,
+                                els: { ohlc: $('#ohlc'), badge: $('#badge') } });
+  // Drawings: the store attaches primitives to the candlestick series, the rail
+  // picks the tool and the pointer handlers turn gestures into anchors.
+  // Config first: whether writes are on decides how the rail and the store behave.
+  // If it cannot be read, assume read-only — the safe side.
+  try {
+    state.cfg = await getJSON('/api/config');
+  } catch (e) {
+    setStatus(`config unavailable: ${e.message}`, true);
+  }
+  const canWrite = !!state.cfg.writes;
+  state.drawings = new DrawingStore({ chart: state.chart, series: state.price, readOnly: !canWrite });
+  state.drawTools = attachDrawTools($('#chart'));
+  state.toolbar = attachToolbar($('#rail'),
+                                { onTool: (t) => state.drawTools.setTool(t), canWrite });
+  attachStylePicker();
+  const syms = symbolSuggestions(state.cfg);
+  $('#symbol-list').innerHTML = syms.map(s => `<option value="${esc(s)}">`).join('');
+
+  $('#tfs').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tf]');
+    if (b && b.dataset.tf !== state.tf) loadChart(state.symbol, b.dataset.tf);
+  });
+  const go = () => {
+    const s = $('#symbol').value.trim().toUpperCase();
+    if (s) loadChart(s, state.tf);
+  };
+  $('#symbol').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+  $('#symbol').addEventListener('change', go);
+
+  // A chart is linkable: ?symbol=&tf= wins, else the first watch. A hand-typed
+  // `tf=1h` is matched case-insensitively against the rail's own values, so the
+  // header, the active button and the drawings key agree on one spelling.
+  const q = new URLSearchParams(location.search);
+  const watch = (state.cfg.watches || [])[0] || {};
+  const asked = (q.get('tf') || '').trim().toUpperCase();
+  const urlTf = TFS.find(t => t.tf.toUpperCase() === asked);
+  await loadChart((q.get('symbol') || '').trim().toUpperCase() || watch.symbol || syms[0],
+                  (urlTf && urlTf.tf) || watch.tf || TFS[0].tf);
+}
+
+// A module's rejected promise is otherwise silent: without this the page is
+// blank and the console the only clue.
+boot().catch((e) => setStatus(`chart failed to start: ${e.message}`, true));

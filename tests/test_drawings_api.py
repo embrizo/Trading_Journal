@@ -1,0 +1,173 @@
+# tests/test_drawings_api.py
+import asyncio, json
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from break_signal.config import Config, Watch
+from break_signal.journal import web as WEB
+from break_signal.journal.db import JournalDB
+from break_signal.journal.tools import Tools
+
+TOKEN = "t0ken"
+PTS = [{"ts": 1700000000000, "price": 0.0000035468}, {"ts": 1700003600000, "price": 0.0000036}]
+
+
+def _app(write=True):
+    cfg = Config(watches=[Watch(symbol="PEPE-USDT-SWAP", timeframe="1H")],
+                 web={"enabled": True, "write_token": TOKEN if write else ""})
+    db = JournalDB(":memory:")
+    tools = Tools(db, cfg)
+    return WEB.build_app(cfg, db, [], tools), db
+
+
+def test_read_write_round_trip():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            hdr = {"X-Journal-Token": TOKEN}
+            r = await c.post("/api/drawings", json={"action": "add", "symbol": "PEPE-USDT-SWAP",
+                                                    "tf": "1H", "kind": "trendline", "points": PTS}, headers=hdr)
+            assert r.status == 200
+            did = (await r.json())["id"]
+            d = await (await c.get("/api/drawings?symbol=PEPE-USDT-SWAP&tf=1H")).json()
+            assert [x["id"] for x in d["drawings"]] == [did]
+            assert d["drawings"][0]["points"] == PTS
+            # a different symbol must not see it (Review Focus 3)
+            other = await (await c.get("/api/drawings?symbol=SOL-USDT-SWAP&tf=1H")).json()
+            assert other["drawings"] == []
+            await c.post("/api/drawings", json={"action": "update", "id": did,
+                                                "points": [{"ts": 1, "price": 2}]}, headers=hdr)
+            d = await (await c.get("/api/drawings?symbol=PEPE-USDT-SWAP&tf=1H")).json()
+            assert d["drawings"][0]["points"] == [{"ts": 1, "price": 2}]
+            await c.post("/api/drawings", json={"action": "remove", "id": did}, headers=hdr)
+            d = await (await c.get("/api/drawings?symbol=PEPE-USDT-SWAP&tf=1H")).json()
+            assert d["drawings"] == []
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_write_needs_the_token():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            body = {"action": "add", "symbol": "PEPE-USDT-SWAP", "tf": "1H",
+                    "kind": "hline", "points": [{"ts": 1, "price": 2}]}
+            assert (await c.post("/api/drawings", json=body)).status == 403
+            assert (await c.post("/api/drawings", json=body,
+                                 headers={"X-Journal-Token": "wrong"})).status == 403
+            # reads stay open
+            assert (await c.get("/api/drawings?symbol=PEPE-USDT-SWAP&tf=1H")).status == 200
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_route_absent_when_writes_are_off():
+    app, db = _app(write=False)
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.post("/api/drawings", json={"action": "clear"})
+            assert r.status in (404, 405)
+            assert (await c.get("/api/drawings?symbol=PEPE-USDT-SWAP&tf=1H")).status == 200
+
+    asyncio.run(go())
+    db.close()
+
+
+@pytest.mark.parametrize("body,field", [
+    ({"action": "add", "tf": "1H", "kind": "hline", "points": [{"ts": 1, "price": 2}]}, "symbol"),
+    ({"action": "add", "symbol": "PEPE-USDT-SWAP", "tf": "1H", "points": []}, "kind"),
+    ({"action": "add", "symbol": "PEPE-USDT-SWAP", "tf": "1H", "kind": "nope",
+      "points": [{"ts": 1, "price": 2}]}, "kind"),
+    ({"action": "add", "symbol": "PEPE-USDT-SWAP", "tf": "1H", "kind": "hline", "points": []}, "points"),
+    ({"action": "sideways"}, "action"),
+    ({"action": "add", "symbol": None, "tf": "1H", "kind": "hline",
+      "points": [{"ts": 1, "price": 2}]}, "symbol"),
+    ({"action": "add", "symbol": "PEPE-USDT-SWAP", "tf": None, "kind": "hline",
+      "points": [{"ts": 1, "price": 2}]}, "tf"),
+    ({"action": "update", "id": 1}, "points"),
+])
+def test_bad_requests_are_400_not_500(body, field):
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.post("/api/drawings", json=body, headers={"X-Journal-Token": TOKEN})
+            assert r.status == 400, await r.text()
+            assert field in (await r.json())["error"]
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_tools_drawings_resolves_aliases():
+    app, db = _app()
+    cfg = Config(watches=[Watch(symbol="PEPE-USDT-SWAP", timeframe="1H")],
+                 journal={"symbol_aliases": {"PEPE": "PEPE-USDT-SWAP"}})
+    tools = Tools(db, cfg)
+    db.drawing_add("PEPE-USDT-SWAP", "1H", "fib", PTS)
+    out = tools.drawings("PEPE", "1H")
+    assert out["n"] == 1 and out["symbol"] == "PEPE-USDT-SWAP"
+    db.close()
+
+
+def test_alias_symbol_is_stored_canonical_and_visible_everywhere():
+    cfg = Config(watches=[Watch(symbol="PEPE-USDT-SWAP", timeframe="1H")],
+                 web={"enabled": True, "write_token": TOKEN},
+                 journal={"symbol_aliases": {"PEPE": "PEPE-USDT-SWAP"}})
+    db = JournalDB(":memory:")
+    tools = Tools(db, cfg)
+    app = WEB.build_app(cfg, db, [], tools)
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.post("/api/drawings", json={"action": "add", "symbol": "pepe", "tf": "1H",
+                                                    "kind": "hline", "points": [{"ts": 1, "price": 2}]},
+                             headers={"X-Journal-Token": TOKEN})
+            assert r.status == 200
+            for sym in ("PEPE", "pepe", "PEPE-USDT-SWAP"):
+                d = await (await c.get(f"/api/drawings?symbol={sym}&tf=1H")).json()
+                assert d["symbol"] == "PEPE-USDT-SWAP" and len(d["drawings"]) == 1
+            assert tools.drawings("PEPE", "1H")["n"] == 1
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_timeframe_is_stored_canonical_so_one_spelling_cannot_split_the_key():
+    """`tf` is the other half of the (symbol, tf) key the alias test above pins.
+
+    The rail is labelled 1h/4h/D, so a hand-typed `?tf=1h` is what a linkable
+    chart receives; without canonicalisation it stored a second, invisible set of
+    drawings that `journal_drawings(symbol, "1H")` could never see.
+    """
+    cfg = Config(watches=[Watch(symbol="SOL-USDT-SWAP", timeframe="1D")],
+                 web={"enabled": True, "write_token": TOKEN})
+    db = JournalDB(":memory:")
+    tools = Tools(db, cfg)
+    app = WEB.build_app(cfg, db, [], tools)
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.post("/api/drawings", json={"action": "add", "symbol": "sol", "tf": "1h",
+                                                    "kind": "hline", "points": [{"ts": 1, "price": 2}]},
+                             headers={"X-Journal-Token": TOKEN})
+            assert r.status == 200
+            for tf in ("1h", "1H", " 1H "):
+                d = await (await c.get(f"/api/drawings?symbol=SOL&tf={tf.strip()}")).json()
+                assert d["tf"] == "1H" and len(d["drawings"]) == 1, tf
+            # the coach's read path sees it under the canonical spelling too
+            assert tools.drawings("SOL", "1H")["n"] == 1
+            # and a timeframe nothing knows still addresses its own rows
+            await c.post("/api/drawings", json={"action": "add", "symbol": "SOL", "tf": "2W",
+                                                "kind": "hline", "points": [{"ts": 1, "price": 3}]},
+                         headers={"X-Journal-Token": TOKEN})
+            d = await (await c.get("/api/drawings?symbol=SOL&tf=2W")).json()
+            assert len(d["drawings"]) == 1
+
+    asyncio.run(go())
+    db.close()
