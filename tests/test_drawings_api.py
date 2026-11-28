@@ -48,16 +48,27 @@ def test_read_write_round_trip():
     db.close()
 
 
+_P1 = [{"ts": 1700000000000, "price": 0.0000035}]
+_P2 = PTS
+_P3 = [{"ts": 1700000000000, "price": 0.0000035},
+       {"ts": 1700003600000, "price": 0.0000036},
+       {"ts": 1700000000000, "price": 0.0000033}]
+
+
 @pytest.mark.parametrize("kind, pts", [
-    ("vline", [{"ts": 1700000000000, "price": 0.0000035}]),
-    ("arrow", PTS),
-    ("channel", [{"ts": 1700000000000, "price": 0.0000035},
-                 {"ts": 1700003600000, "price": 0.0000036},
-                 {"ts": 1700000000000, "price": 0.0000033}]),
+    ("vline", _P1),
+    ("arrow", _P2),
+    ("channel", _P3),
+    # Fib/Gann tools added with the v5 migration
+    ("fibext", _P3),
+    ("fibtime", _P2),
+    ("pitchfork", _P3),
+    ("gannfan", _P2),
+    ("gannbox", _P2),
 ])
 def test_new_drawing_kinds_are_accepted_and_round_trip(kind, pts):
-    """vline / arrow / channel were added with a v4 migration; the handler and the
-    DB CHECK must both allow them, or the page could draw what it cannot save."""
+    """The added kinds (v4: vline/arrow/channel; v5: fib*/gann*) must be allowed
+    by both the handler and the DB CHECK, or the page could draw what it cannot save."""
     app, db = _app()
 
     async def go():

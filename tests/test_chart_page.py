@@ -125,7 +125,8 @@ def test_page_builds_three_panes_with_rsi_bands():
     async def go():
         async with TestClient(TestServer(app)) as c:
             js = await (await c.get("/static/chart/panes.js")).text()
-            assert js.count("addPane()") == 3, "price + volume + RSI + MACD = three extra panes"
+            # price + volume + RSI; MACD gets a 4th pane created on demand in main.js
+            assert js.count("addPane()") == 2, "price + volume + RSI = two extra panes"
             assert "setStretchFactor" in js
             assert "HistogramSeries" in js and "LineSeries" in js
             # RSI guide lines at the standard 30/70, drawn as price lines not series
@@ -320,14 +321,16 @@ def test_new_drawing_tools_wired_through_the_page():
     async def go():
         async with TestClient(TestServer(app)) as c:
             body = await (await c.get("/chart")).text()
-            for tool in ("vline", "arrow", "channel"):
+            tools = ("vline", "arrow", "channel", "fibext", "fibtime",
+                     "pitchfork", "gannfan", "gannbox")
+            for tool in tools:
                 assert f'data-tool="{tool}"' in body, tool
-            for mod in ("vline", "arrow", "channel"):
+            for mod in tools:
                 r = await c.get(f"/static/chart/primitives/{mod}.js")
                 assert r.status == 200, mod
                 assert "extends DrawingPrimitive" in await r.text(), mod
             store = await (await c.get("/static/chart/drawings.js")).text()
-            for kind in ("vline", "arrow", "channel"):
+            for kind in tools:
                 assert kind in store, kind
 
     asyncio.run(go())
@@ -352,9 +355,8 @@ def test_indicators_menu_and_chart_controls_wired():
                 assert key in main, key
             assert "snapToOHLC" in main          # magnet
             assert "PriceScaleMode" in main      # log / linear
-            assert "setStretchFactor" in main    # MACD pane open/collapse
-            panes = await (await c.get("/static/chart/panes.js")).text()
-            assert "panes.macd" in panes
+            # MACD owns a 4th pane created on enable and removed on disable
+            assert "toggleMacd" in main and "addPane()" in main and "removeSeries" in main
 
     asyncio.run(go())
     db.close()

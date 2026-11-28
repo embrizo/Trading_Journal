@@ -28,7 +28,7 @@ from .models import (
     TradeEvent,
 )
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -171,7 +171,7 @@ CREATE TABLE IF NOT EXISTS drawings (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     symbol     TEXT NOT NULL,
     tf         TEXT NOT NULL,
-    kind       TEXT NOT NULL CHECK (kind IN ('trendline','hline','ray','rect','fib','text','vline','arrow','channel')),
+    kind       TEXT NOT NULL CHECK (kind IN ('trendline','hline','ray','rect','fib','text','vline','arrow','channel','fibext','fibtime','pitchfork','gannfan','gannbox')),
     points     TEXT NOT NULL,
     style      TEXT,
     created_ts INTEGER NOT NULL,
@@ -255,6 +255,40 @@ def _migrate_v4(conn: sqlite3.Connection) -> None:
     )
 
 
+_DRAWING_KINDS_V5 = (
+    "'trendline','hline','ray','rect','fib','text','vline','arrow','channel',"
+    "'fibext','fibtime','pitchfork','gannfan','gannbox'"
+)
+
+
+def _migrate_v5(conn: sqlite3.Connection) -> None:
+    """v4 → v5: allow the Fib/Gann kinds (fibext, fibtime, pitchfork, gannfan,
+    gannbox). Same table-rebuild as v4, since SQLite can't widen a CHECK in place.
+    A fresh DB already has the new shape (the schema lists 'gannbox'), so skip."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='drawings'").fetchone()
+    if row and "gannbox" in (row[0] or ""):
+        return
+    conn.executescript(
+        f"""
+        ALTER TABLE drawings RENAME TO drawings_v4;
+        CREATE TABLE drawings (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol     TEXT NOT NULL,
+            tf         TEXT NOT NULL,
+            kind       TEXT NOT NULL CHECK (kind IN ({_DRAWING_KINDS_V5})),
+            points     TEXT NOT NULL,
+            style      TEXT,
+            created_ts INTEGER NOT NULL,
+            updated_ts INTEGER NOT NULL
+        );
+        INSERT INTO drawings SELECT * FROM drawings_v4;
+        DROP TABLE drawings_v4;
+        CREATE INDEX IF NOT EXISTS idx_drawings_sym ON drawings(symbol, tf);
+        """
+    )
+
+
 def _loads(raw: Any) -> dict:
     try:
         d = json.loads(raw or "{}")
@@ -268,6 +302,7 @@ _MIGRATIONS: list[tuple[int, Any]] = [
     (2, _migrate_v2),
     (3, _migrate_v3),
     (4, _migrate_v4),
+    (5, _migrate_v5),
 ]
 
 # Bilingual word bank. Users extend freely; names are unique case-insensitively.

@@ -15,6 +15,11 @@ import { Arrow } from './primitives/arrow.js';
 import { Rect } from './primitives/rect.js';
 import { Channel } from './primitives/channel.js';
 import { Fib } from './primitives/fib.js';
+import { FibExt } from './primitives/fibext.js';
+import { FibTime } from './primitives/fibtime.js';
+import { Pitchfork } from './primitives/pitchfork.js';
+import { GannFan } from './primitives/gannfan.js';
+import { GannBox } from './primitives/gannbox.js';
 import { TextNote } from './primitives/text.js';
 
 const API = '/api/drawings';
@@ -24,6 +29,7 @@ const API = '/api/drawings';
 export const KINDS = {
   trendline: Trendline, hline: HLine, vline: VLine, ray: Ray, arrow: Arrow,
   rect: Rect, channel: Channel, fib: Fib, text: TextNote,
+  fibext: FibExt, fibtime: FibTime, pitchfork: Pitchfork, gannfan: GannFan, gannbox: GannBox,
 };
 
 export class DrawingStore {

@@ -99,6 +99,20 @@ export function pixelsToPoint(ctx, x, y) {
   return t === null ? null : { ts: secToMs(t), price };
 }
 
+/** From media-pixel point `a`, heading `dir = {x, y}`, the first point on the
+ *  `size` (w×h) pane border — for shapes that run a ray to the edge (pitchfork,
+ *  Gann fan). `t` is clamped to ≥0 so the ray only extends forward. */
+export function rayToEdge(a, dir, size) {
+  const w = size ? size.width : 100000;
+  const h = size ? size.height : 100000;
+  const { x: dx, y: dy } = dir;
+  if (!dx && !dy) return { x: a.x, y: a.y };
+  const tx = dx ? ((dx > 0 ? w : 0) - a.x) / dx : Infinity;
+  const ty = dy ? ((dy > 0 ? h : 0) - a.y) / dy : Infinity;
+  const t = Math.max(0, Math.min(tx, ty));
+  return { x: a.x + dx * t, y: a.y + dy * t };
+}
+
 /** Distance from (px, py) to the segment a→b: the standard projection, clamped
  *  to [0, 1] so it measures to the endpoints rather than the infinite line. */
 export function distanceToSegment(px, py, ax, ay, bx, by) {

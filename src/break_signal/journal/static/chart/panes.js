@@ -36,8 +36,6 @@ const EMA20 = '#f4a261';
 const EMA50 = '#4cc9f0';
 const BB_BAND = '#6b7280';
 const BB_BASIS = '#9aa0ab';
-const MACD_LINE = '#4cc9f0';
-const MACD_SIGNAL = '#f4a261';
 
 /** Build the chart with its price, volume and RSI panes.
  *
@@ -51,8 +49,9 @@ export function buildChart(container) {
 
   chart.addPane();
   chart.addPane();
-  chart.addPane();
-  const panes = { price: 0, volume: 1, rsi: 2, macd: 3 };
+  const panes = { price: 0, volume: 1, rsi: 2 };
+  // MACD lives in a 4th pane created on demand (main.js: an empty pane cannot be
+  // collapsed in v5, so it is added when enabled and removed when disabled).
 
   // ── optional studies, all created hidden; the Indicators menu toggles them ──
   const overlay = (color, extra = {}) => chart.addSeries(LC.LineSeries, {
@@ -99,25 +98,11 @@ export function buildChart(container) {
   guide(50, LC.LineStyle.Dotted);
   guide(30, LC.LineStyle.Dashed);
 
-  // MACD (12, 26, 9) in pane 3: histogram, then the MACD and signal lines over
-  // it. Hidden and the pane collapsed until enabled, so it costs no height here.
-  const macdHist = chart.addSeries(LC.HistogramSeries, {
-    priceLineVisible: false, lastValueVisible: false, visible: false,
-  }, panes.macd);
-  const macd = chart.addSeries(LC.LineSeries, {
-    color: MACD_LINE, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, visible: false,
-  }, panes.macd);
-  const macdSignal = chart.addSeries(LC.LineSeries, {
-    color: MACD_SIGNAL, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, visible: false,
-  }, panes.macd);
-
-  // Price gets the lion's share; MACD starts at 0 (collapsed) and the menu
-  // stretches it open on demand.
-  const stretch = [3, 1, 1, 0];
+  const stretch = [3, 1, 1];
   chart.panes().forEach((p, i) => p.setStretchFactor(stretch[i]));
 
   return { chart, price, volume, volMa, rsi, rsiMa, panes,
-           ema20, ema50, bbUpper, bbBasis, bbLower, macd, macdSignal, macdHist };
+           ema20, ema50, bbUpper, bbBasis, bbLower };
 }
 
 /** Volume histogram points from candles, each bar coloured by its direction. */

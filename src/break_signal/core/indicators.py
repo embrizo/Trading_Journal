@@ -45,10 +45,13 @@ def rma(src: np.ndarray, length: int) -> np.ndarray:
 
 
 def ema(src: np.ndarray, length: int) -> np.ndarray:
-    """Exponential moving average, seeded with the SMA of the first ``length``
-    values (so the first defined value sits at index ``length-1``), then
-    ``ema[i] = alpha*src[i] + (1-alpha)*ema[i-1]`` with ``alpha = 2/(length+1)``.
-    Leading values are NaN, as in Pine's ``ta.ema``."""
+    """Exponential moving average with ``alpha = 2/(length+1)``, seeded with the
+    SMA of the first ``length`` values, so the first defined value sits at index
+    ``length-1`` and earlier bars are NaN.
+
+    Note this is SMA-seeded, not Pine's ``ta.ema`` (which recurses from the first
+    bar); early values therefore differ slightly from TradingView's. Fine for the
+    display-only EMA/MACD overlays, which have no Break Signal Pine counterpart."""
     src = np.asarray(src, dtype=float)
     n = src.shape[0]
     out = np.full(n, np.nan)
@@ -65,14 +68,23 @@ def ema(src: np.ndarray, length: int) -> np.ndarray:
 
 def stdev(src: np.ndarray, length: int) -> np.ndarray:
     """Rolling population standard deviation over ``length`` bars; NaN for the
-    first ``length-1``. Matches Pine's ``ta.stdev`` (biased, ddof=0)."""
+    first ``length-1``. Matches Pine's ``ta.stdev`` (biased, ddof=0).
+
+    O(n) via cumulative sums of ``x`` and ``x²`` (the same trick ``sma`` uses),
+    rather than an np.std per window."""
     src = np.asarray(src, dtype=float)
     n = src.shape[0]
     out = np.full(n, np.nan)
     if n < length or length < 1:
         return out
-    for i in range(length - 1, n):
-        out[i] = float(np.std(src[i - length + 1 : i + 1]))
+    c1 = np.cumsum(np.insert(src, 0, 0.0))
+    c2 = np.cumsum(np.insert(src * src, 0, 0.0))
+    s1 = c1[length:] - c1[:-length]
+    s2 = c2[length:] - c2[:-length]
+    mean = s1 / length
+    # Clamp tiny negative variances from floating-point cancellation to 0.
+    var = np.maximum(s2 / length - mean * mean, 0.0)
+    out[length - 1 :] = np.sqrt(var)
     return out
 
 

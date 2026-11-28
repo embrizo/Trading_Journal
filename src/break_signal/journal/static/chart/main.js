@@ -23,7 +23,11 @@ const BARS = 500;
 export const state = { chart: null, price: null, panes: null, cfg: {}, symbol: '', tf: '',
                        lineSeries: [], markers: null, legend: null,
                        drawings: null, toolbar: null, drawTools: null, watchlist: null,
-                       magnet: false, candleByTime: null };
+                       magnet: false, candleByTime: null, drawingsHidden: false,
+                       macdSeries: null, lastInd: null };
+
+const MACD_LINE = '#a78bfa';
+const MACD_SIGNAL = '#e9c46a';
 
 const RES = '#e9c46a';
 const SUP = '#4cc9f0';
@@ -85,6 +89,45 @@ function snapToOHLC(pt) {
     if (d < bestD) { bestD = d; best = v; }
   }
   return { ts: pt.ts, price: best };
+}
+
+/** Histogram points coloured by sign, from the server's macd_hist series. */
+function macdHistData(ind) {
+  return (ind.macd_hist || []).map(h => ({ time: h.time, value: h.value, color: h.value >= 0 ? UP : DN }));
+}
+
+/** Push the latest indicators into the MACD series, if the study is on. */
+function applyMacd() {
+  const m = state.macdSeries;
+  const ind = state.lastInd || {};
+  if (!m) return;
+  m.line.setData(ind.macd || []);
+  m.signal.setData(ind.macd_signal || []);
+  m.hist.setData(macdHistData(ind));
+}
+
+/** MACD lives in a 4th pane that is created on enable and removed on disable:
+ *  v5 cannot collapse a rendered pane back to nothing, but it *does* drop a pane
+ *  once its last series is removed, so add/remove is the only clean toggle. */
+function toggleMacd(on) {
+  const LC = window.LightweightCharts;
+  if (on) {
+    if (state.macdSeries) return;
+    const pane = state.chart.addPane();
+    const idx = pane.paneIndex();
+    const opts = { lineWidth: 1, priceLineVisible: false, lastValueVisible: false };
+    const hist = state.chart.addSeries(LC.HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, idx);
+    const line = state.chart.addSeries(LC.LineSeries, { color: MACD_LINE, ...opts }, idx);
+    const signal = state.chart.addSeries(LC.LineSeries, { color: MACD_SIGNAL, ...opts }, idx);
+    pane.setStretchFactor(1.1);
+    state.macdSeries = { pane, hist, line, signal };
+    applyMacd();
+  } else {
+    const m = state.macdSeries;
+    if (!m) return;
+    for (const s of [m.hist, m.line, m.signal]) state.chart.removeSeries(s);
+    state.macdSeries = null;   // the now-empty pane is dropped by the library
+  }
 }
 
 function setStatus(msg, isErr = false) {
@@ -410,10 +453,9 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     state.bbUpper.setData(ind.bb_upper || []);
     state.bbBasis.setData(ind.bb_basis || []);
     state.bbLower.setData(ind.bb_lower || []);
-    state.macd.setData(ind.macd || []);
-    state.macdSignal.setData(ind.macd_signal || []);
-    state.macdHist.setData((ind.macd_hist || []).map(
-      h => ({ time: h.time, value: h.value, color: h.value >= 0 ? UP : DN })));
+    // MACD (its own pane, only present when enabled) reads from the cached payload.
+    state.lastInd = ind;
+    applyMacd();
     const last = d.candles.length ? d.candles[d.candles.length - 1].close : 0;
     const p = priceDecimals(last);
     state.price.applyOptions({ priceFormat: { type: 'price', precision: p, minMove: 10 ** -p } });
@@ -444,11 +486,15 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     // Last, and with the symbol the server charted: the drawings table is keyed
     // by the canonical symbol, not by whatever was typed.
     await loadDrawings(d.symbol || symbol, tf);
+    // Honour the Hide toggle across a reload: loadDrawings just re-attached this
+    // instrument's drawings, so re-detach them if the viewer had them hidden.
+    if (state.drawingsHidden) state.drawings.detachAll();
   } catch (e) {
     if (mine !== loadGen) return;
     for (const s of [state.price, state.volume, state.volMa, state.rsi, state.rsiMa,
-                     state.ema20, state.ema50, state.bbUpper, state.bbBasis, state.bbLower,
-                     state.macd, state.macdSignal, state.macdHist]) s.setData([]);
+                     state.ema20, state.ema50, state.bbUpper, state.bbBasis, state.bbLower]) s.setData([]);
+    state.lastInd = {};
+    applyMacd();                 // clears the MACD series if the pane is open
     clearLines();
     $('#levels').innerHTML = '';
     state.drawings.detachAll();
@@ -530,11 +576,10 @@ export async function boot() {
       { mode: logScale ? LC.PriceScaleMode.Logarithmic : LC.PriceScaleMode.Normal });
     $('#tool-log').classList.toggle('on', logScale);
   });
-  let drawingsHidden = false;
   $('#tool-hide').addEventListener('click', async () => {
-    drawingsHidden = !drawingsHidden;
-    $('#tool-hide').classList.toggle('on', drawingsHidden);
-    if (drawingsHidden) { state.drawings.detachAll(); syncPicker(); }
+    state.drawingsHidden = !state.drawingsHidden;
+    $('#tool-hide').classList.toggle('on', state.drawingsHidden);
+    if (state.drawingsHidden) { state.drawings.detachAll(); syncPicker(); }
     else await loadDrawings(state.symbol, state.tf);
   });
 
@@ -552,20 +597,18 @@ export async function boot() {
     indMenu.classList.remove('open');
     indBtn.classList.remove('on');
   });
+  // EMA/BB are overlays on the price pane (toggle visibility); MACD gets its own
+  // pane, created and removed on demand (see toggleMacd).
   const STUDIES = {
     ema20: () => [state.ema20],
     ema50: () => [state.ema50],
     bb: () => [state.bbUpper, state.bbBasis, state.bbLower],
-    macd: () => [state.macd, state.macdSignal, state.macdHist],
   };
   indMenu.addEventListener('change', (e) => {
     const cb = e.target.closest('input[data-ind]');
     if (!cb) return;
+    if (cb.dataset.ind === 'macd') { toggleMacd(cb.checked); return; }
     for (const s of (STUDIES[cb.dataset.ind] || (() => []))()) s.applyOptions({ visible: cb.checked });
-    if (cb.dataset.ind === 'macd') {
-      const pane = (state.chart.panes() || [])[state.panes.macd];
-      if (pane) pane.setStretchFactor(cb.checked ? 1.1 : 0.0001);
-    }
   });
 
   // A chart is linkable: ?symbol=&tf= wins, else the first watch. A hand-typed
