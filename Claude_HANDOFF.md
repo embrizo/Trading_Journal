@@ -1,6 +1,6 @@
 # Claude handoff — Break Signal
 
-**Last Updated:** 2026-11-27 (session 13)
+**Last Updated:** 2026-12-04 (session 14 — write-up of the 2026-11-27/28 `/chart` follow-up commits)
 **Workspace:** two clones exist — `D:\etc\Program\7Days\Trading_Journal` (session 7) and
 `G:\7Days\Trading_Journal` (sessions 1–6, 8, 12). Neither is canonical; the remote is.
 Pull before working, and check `git status` in the *other* clone before assuming it is idle.
@@ -91,7 +91,7 @@ Full spec: [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) — algorithm (§2
 - **`render/`** — [chart.py](src/break_signal/render/chart.py): mplfinance snapshot with lines drawn.
 - **`backtest/`** — [replay.py](src/break_signal/backtest/replay.py): growing-window replay → CSV.
 - **`journal/`** — added 2026-09-20 (plan phases J0 + J1): [db.py](src/break_signal/journal/db.py) (`JournalDB`, SQLite WAL, separate `data/journal.db`, seed word bank), [models.py](src/break_signal/journal/models.py), [parser.py](src/break_signal/journal/parser.py) (one-line trade/close syntax), [analytics.py](src/break_signal/journal/analytics.py) (**the only place metrics are computed**), [rules.py](src/break_signal/journal/rules.py) (structured rule engine + seed rules), [similar.py](src/break_signal/journal/similar.py) (deterministic similar-trade ranking), [tools.py](src/break_signal/journal/tools.py) (`Tools` — the one shared JSON-safe tool surface), [mcp_server.py](src/break_signal/journal/mcp_server.py) (FastMCP stdio → Claude Code via [.mcp.json](.mcp.json)), [cli.py](src/break_signal/journal/cli.py) (`python -m break_signal.journal …`). Coach behaviour rules: [CLAUDE.md](CLAUDE.md). Spec: [`JOURNAL_AI_IMPLEMENTATION_PLAN.md`](JOURNAL_AI_IMPLEMENTATION_PLAN.md).
-- **`/chart` page** (2026-11-27, session 13) — a TradingView-style full-page chart served by `web.py` at `/chart`, ES modules under [`journal/static/chart/`](src/break_signal/journal/static/chart/) (no build step): `main.js` (wiring, data load, markers, **and the pointer state machine, the keyboard shortcuts and the style picker** — `attachDrawTools` lives here), `panes.js` (candles / volume / RSI panes), `legend.js` (crosshair OHLC), `drawings.js` (`KINDS` registry + `DrawingStore`: the id→primitive map and persistence, *not* which tool is armed), `toolbar.js` (the rail's click-to-select tool state only), `api.js`, `format.js`, and `primitives/` (`base.js` plus `trendline`, `hline`, `ray`, `rect`, `fib`, `text`, `measure`). Drawings persist in the new `drawings` table via `GET/POST /api/drawings` (read open, write needs `web.write_token`); the coach reads them with the read-only `journal_drawings` tool (`Tools.drawings()`). **Lightweight Charts is pinned to 5.3.0** on both `/chart` and `/` (the dashboard was migrated from 4.2.0 in the same session).
+- **`/chart` page** (2026-11-27→28, sessions 13–14) — a TradingView-style full-page chart served by `web.py` at `/chart`, ES modules under [`journal/static/chart/`](src/break_signal/journal/static/chart/) (no build step): `main.js` (wiring, data load, markers, the magnet / log-scale / hide-drawings top-bar toggles and the Indicators dropdown, **and the pointer state machine, the keyboard shortcuts and the style picker** — `attachDrawTools` lives here), `panes.js` (candles / volume / RSI panes, the hidden EMA/BB price-pane overlays, and the on-demand MACD pane), `legend.js` (crosshair OHLC), `drawings.js` (`KINDS` registry + `DrawingStore`: the id→primitive map and persistence, *not* which tool is armed), `toolbar.js` (the rail's click-to-select tool state only), `watchlist.js` (the right-hand live-price panel — read-only here; add/remove stays on the dashboard), `levels.js` (the S/R table built from the snapshot lines), `api.js`, `format.js`, and `primitives/` (`base.js` — with the shared `rayToEdge()` — plus the 14 storable shapes `trendline`, `hline`, `vline`, `ray`, `arrow`, `rect`, `channel`, `fib`, `fibext`, `fibtime`, `pitchfork`, `gannfan`, `gannbox`, `text`, and the transient non-stored `measure`). Drawings persist in the `drawings` table via `GET/POST /api/drawings` (read open, write needs `web.write_token`); the coach reads them with the read-only `journal_drawings` tool (`Tools.drawings()`). **Lightweight Charts is pinned to 5.3.0** on both `/chart` and `/` (the dashboard was migrated from 4.2.0 in session 13).
 - **[watcher.py](src/break_signal/watcher.py)** — one (symbol, timeframe) async worker; **[__main__.py](src/break_signal/__main__.py)** — entrypoint / asyncio runner.
 
 ## Locked decisions
@@ -120,7 +120,9 @@ Full spec: [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) — algorithm (§2
   - **`measure` is deliberately not a storable `kind`.** The DB CHECK rejects it, it is absent from `KINDS`, and a test asserts the word never appears in `drawings.js`. It attaches directly to the series.
   - **`attachPrimitive` does not schedule a repaint in v5.3.0.** `base.js`'s `attached()` calls `requestUpdate()` for that reason; removing it makes every drawing attach correctly and render **invisible** — browser-only, invisible to pytest.
   - **Drawings deliberately bypass `journal/tools.py` for writes.** The "all writes go through tools.py" rule above protects trade invariants (rule checks, tag seeding, signal auto-link, ctx copy); drawings have none. `Tools.drawings()` is the coach's read path only.
-  - **`drawings` was added to `_SCHEMA` with `CREATE TABLE IF NOT EXISTS` and no `SCHEMA_VERSION` bump**, following the `watchlist`/`price_alerts` precedent — the `_MIGRATIONS` rule governs new *columns* on existing tables.
+  - **`drawings` was first added to `_SCHEMA` with `CREATE TABLE IF NOT EXISTS` and no `SCHEMA_VERSION` bump**, following the `watchlist`/`price_alerts` precedent — the `_MIGRATIONS` rule governs new *columns* on existing tables. **But widening the `kind` CHECK to admit new tools *does* go through `_MIGRATIONS`** (session 14: `_migrate_v4` added `vline`/`arrow`/`channel`, `_migrate_v5` the five Fib/Gann kinds; `SCHEMA_VERSION` is now **5**): SQLite cannot `ALTER` a CHECK, so each step rebuilds the table (RENAME → recreate with the new CHECK → `INSERT … SELECT` → drop). When adding a tool, keep three lists in lockstep — the CREATE block's CHECK in `db.py`, the new migration's CHECK, and `web.py`'s `DRAWING_KINDS` tuple — and register the kind in `drawings.js` `KINDS` + the rail.
+  - **An empty pane cannot be collapsed in v5.3.0.** Neither `setStretchFactor(0)`/`0.0001` nor `setHeight(0)` shrinks a *rendered* pane, but the library drops a pane once its last series is removed. So MACD is a 4th pane **created on enable** (`addPane` + 3 series from the cached indicators) and **removed on disable** (`removeSeries`) — clean add/remove, no stray axis. EMA/BB are plain price-pane overlays toggled by `visible`. (Same family as the "do not hide an empty price scale" trap above.)
+  - **No arithmetic in JS — the `analytics.py` rule extends to the chart's indicators.** EMA, stdev/Bollinger and MACD are computed in `core/indicators.py` (`ema()` is SMA-seeded, *not* Pine `ta.ema` parity; `stdev()` is O(n) via cumulative sums) and shipped as series by `tools.indicator_series`; `panes.js`/`main.js` only draw them. MACD's signal is computed on the finite tail, like the RSI SMA. The magnet snaps a new anchor to the bar's nearest O/H/L/C — the one place a drawing's price is adjusted, and it is a lookup, not a computation.
   - **Lightweight Charts 5.3.0** removed the v4 per-type helpers: use `chart.addSeries(LightweightCharts.CandlestickSeries | LineSeries | HistogramSeries, opts)` and `LightweightCharts.createSeriesMarkers(series, markers)` (create the handle once, then `.setMarkers(next)`). All of those were verified present on the standalone UMD global.
 
 ## Quick run commands
@@ -190,7 +192,15 @@ URL will fail on push rather than diverge — repoint it with
 
 ## Next steps
 
-**Owed live check (session 13):** after deploying the v5 dashboard to the GCP VM (`docker compose up -d --build`, then a hard refresh), confirm the **equity curve panel renders** on `/`. It was only exercised with synthetic points injected from the console, because the dev journal has no closed trades; the VM does have closed trades, so the page's real `setData(equity_curve...)` path can be seen there once. Candles, trendlines and markers were verified with real data.
+**Owed live check (session 13) — equity curve CONFIRMED (2026-12-04):** the **equity-curve panel
+renders on `/` with real data** on the GCP VM, from a screenshot the user showed of the live
+dashboard — the curve ramps and plateaus at the ALL-TIME `total R` (86.71 over 12 trades), i.e. the
+real `setData(equity_curve…)` path, not the synthetic points session 13 injected from the console.
+The watchlist and one-shot price-alerts panels (#16 SOL, #10 TAO armed) are live there too, and
+candles + 6 engine trendlines + markers rendered on ZEC 1D. **Not** settled by that screenshot:
+whether the VM runs the v5.3.0 build or still the old 4.2.0 one — both render — so a
+`docker compose up -d --build` + hard refresh is still the way to be sure the migrated dashboard is
+the one deployed.
 
 0. **Journal + AI coach — all code done (J0–J6, 2026-09-20); Gemini backend done (commit `24aa7a5`).** **Live checks still owed:** (a) `.mcp.json` loads in a fresh Claude Code session (confirmed 2026-09-20); (b) ~~a real LLM call~~ **`/ask` done 2026-09-23**; **`/review` and the weekly narrative done 2026-09-24** on Gemini, against a scratch copy of the journal (one trade closed there so there was something to review). Only the Anthropic path (`ai.provider: anthropic`) is still untested live; (c) ~~Telegram bot~~ **mostly done 2026-09-23** — `/help` and `/trade` verified live over a real bot token; send `/stats` once to close it out; (d) OKX from a machine where it isn't blocked (403/DNS-blocked on two different machines/ISPs so far — `exchange: binance` is the working fallback); (e) Pi: `docker compose up -d --build`, open `http://<pi>:8787/`.
 0b. ~~WS idle timeout~~ — **done 2026-09-24.** `binance_ws.IDLE_TIMEOUT_S = 60` (klines push every ~250 ms) and `okx_ws.IDLE_TIMEOUT_S = 90`, the latter counted from the last message of *any* kind, pong included, so an unanswered ping can no longer keep a mute socket alive for ever. Both raise `ConnectionError` into the existing reconnect/backoff and log a warning naming the silence. 5 tests drive a fake socket that connects and then says nothing.
@@ -241,6 +251,37 @@ URL will fail on push rather than diverge — repoint it with
   Integrity on the two CDN script tags was deliberately left to the user (a wrong hash breaks both
   pages). The other deferred minors were triaged SHIP AS IS.
 - **Tests:** full suite `-m "not live"` 399 passed, 4 deselected (396 before the fix wave).
+
+### Session 14 — 2026-11-27/28 (`/chart` follow-up; reconstructed from commits on 2026-12-04)
+**In one line:** three commits after the session-13 merge finished the TradingView-parity pass on
+`/chart` — a right-hand watchlist + S/R table + top-bar tools, then more drawing tools + EMA/BB/MACD
+studies + magnet/log/hide controls, then the Fib/Gann menu with that work's own code-review fixes.
+**This entry was written on 2026-12-04 from the commits themselves; the work was not logged when done.**
+
+- **`d047d14` — watchlist panel, S/R table, TV markers, top tools (2026-11-27).** New `watchlist.js`
+  (the dashboard's `/api/watchlist` rendered symbol / last / 24h %, a row click charts it; **read-only
+  here**, add/remove stays on the dashboard; hidden under 860px) and `levels.js` (the snapshot's engine
+  lines as a Side / Level / Touch / xATR table at axis precision, nothing computed client-side). Break
+  markers now carry the touch count (`"4T"`) like the Pine glyph, not the internal id. Top-bar icons:
+  fit-all, save PNG (`chart.takeScreenshot`), fullscreen. `#chart` shrinks 240px for the panel;
+  `autoSize` handles the resize. 401 passed, 3 skipped.
+- **`87428ac` — more drawing tools, indicators, controls (2026-11-27).** Drawing: `vline` (1-anchor),
+  `arrow` (2-anchor + head), `channel` (the first 3-anchor shape — parallel channel with fill), in
+  `KINDS` + the rail; **schema v4** (`_migrate_v4`) widens the `drawings.kind` CHECK and `web.DRAWING_KINDS`
+  matches. Indicators: `core/indicators.py` gains `ema()` and `stdev()` (**no math in JS**),
+  `tools.indicator_series` emits `ema20/ema50/bb_*/macd/macd_signal/macd_hist`; `panes.js` makes the EMA/BB
+  price-pane overlays + a 4th MACD pane, all hidden, with an "Indicators" dropdown toggling each. Controls:
+  magnet (snap new anchors to the bar's nearest O/H/L/C), log/linear scale, hide/show all drawings.
+  Verified live on SOL 1D. 408 passed, 3 skipped.
+- **`bb7130c` — Fib/Gann tools + the 7 code-review fixes (2026-11-28).** New primitives `fibext` (3-anchor
+  trend fib extension), `fibtime` (fib time zones), `pitchfork` (Andrews median + two parallels), `gannfan`
+  (angle rays), `gannbox` (ratio grid); `base.js` gains the shared `rayToEdge()`. **Schema v5** (`_migrate_v5`)
+  widens the CHECK again; the rail is now scrollable. Fixes worth keeping: hide-drawings now persists across
+  a reload (flag on `state`, `loadChart` re-detaches when set); the MACD pane is created-on-enable /
+  removed-on-disable so it never sits open+empty (**v5.3.0 cannot collapse a rendered pane** — see the
+  `/chart` conventions); `stdev()` is O(n) via cumulative sums; `ema()`'s docstring no longer claims Pine
+  `ta.ema` parity (SMA-seeded); MACD line recoloured `#a78bfa` to differ from EMA 50 (`#4cc9f0`). Verified
+  live (Gann fan + pitchfork on BTC 1D). 413 passed, 3 skipped.
 
 ### Session 12 — 2026-10-10 (G: clone, Claude Code desktop)
 **In one line:** started building the break-and-retest signal from
