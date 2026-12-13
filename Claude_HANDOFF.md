@@ -209,8 +209,11 @@ kinds (trend-line family, shapes, annotations, long/short position, fib/gann ext
 **Phase C** chart-type switcher (Heikin-Ashi et al. computed in Python), symbol-search modal,
 status-line change %, settings dialog, % / auto / invert scale, bottom range tabs; **Phase D**
 richer `style` persistence. Every new kind follows the four-place lockstep (primitive → `KINDS` →
-rail → DB CHECK migration + `web.DRAWING_KINDS`); all maths stays in `core/indicators.py`/`tools.py`.
-**Suggested first PR: Phase A1+A3+A4+B1.** Nothing built yet.
+rail → DB CHECK migration + `web.DRAWING_KINDS`); all maths stays in `core/indicators.py`/`analytics.py`.
+**Phase A1+A3+A4+B1 shipped (2026-12-14, session 16, commit `7f569b6`)** — grouped flyout rail,
+keep-drawing / lock / clear-all, undo/redo, and the trend-line family (extended, hray, crossline,
+infoline, trendangle; DB v6). Browser-verified, **not yet deployed to the VM**. Remaining: Phase
+A2/A5/A6, the rest of Phase B, and Phases C–D.
 
 0. **Journal + AI coach — all code done (J0–J6, 2026-09-20); Gemini backend done (commit `24aa7a5`).** **Live checks still owed:** (a) `.mcp.json` loads in a fresh Claude Code session (confirmed 2026-09-20); (b) ~~a real LLM call~~ **`/ask` done 2026-09-23**; **`/review` and the weekly narrative done 2026-09-24** on Gemini, against a scratch copy of the journal (one trade closed there so there was something to review). Only the Anthropic path (`ai.provider: anthropic`) is still untested live; (c) ~~Telegram bot~~ **mostly done 2026-09-23** — `/help` and `/trade` verified live over a real bot token; send `/stats` once to close it out; (d) OKX from a machine where it isn't blocked (403/DNS-blocked on two different machines/ISPs so far — `exchange: binance` is the working fallback); (e) Pi: `docker compose up -d --build`, open `http://<pi>:8787/`.
 0b. ~~WS idle timeout~~ — **done 2026-09-24.** `binance_ws.IDLE_TIMEOUT_S = 60` (klines push every ~250 ms) and `okx_ws.IDLE_TIMEOUT_S = 90`, the latter counted from the last message of *any* kind, pong included, so an unanswered ping can no longer keep a mute socket alive for ever. Both raise `ConnectionError` into the existing reconnect/backoff and log a warning naming the silence. 5 tests drive a fake socket that connects and then says nothing.
@@ -234,6 +237,35 @@ rail → DB CHECK migration + `web.DRAWING_KINDS`); all maths stays in `core/ind
 7. **Tighten the backtest if you lean on it further** — the exit rule is a neutral proxy, and costs are still not modelled. `--rr` / `--horizon` sweeps would show how sensitive the 1D edge is; fees + funding would show whether 4H is merely break-even or actually negative net. Neither is built.
 
 ## Session log
+
+### Session 16 — 2026-12-14 (/chart Phase A1/A3/A4 + B1, Claude Code desktop)
+**In one line:** first slice of the `CHART_UI_PLAN.md` TradingView-parity roadmap — a grouped flyout
+drawing rail, keep-drawing / lock / clear-all and undo/redo, plus five trend-line-family drawing kinds.
+
+- **B1 — trend-line family (DB v6):** `extended` (infinite line both ways), `hray` (horizontal ray +
+  price-axis label), `crossline` (full H+V cross), `infoline` (trendline + Δ/%/bars/angle chip) and
+  `trendangle` (trendline + angle chip). New primitives under `static/chart/primitives/`; registered
+  in `drawings.js KINDS` and `web.DRAWING_KINDS`; `_migrate_v6` widens the `drawings` CHECK (same
+  table-rebuild as v4/v5, guarded by `'trendangle' in sql`). The info readouts are on-canvas screen
+  geometry like `measure`, computed in JS — not journal metrics, so the analytics-only rule holds.
+- **A1 — grouped rail:** `toolbar.js` became a category/flyout state machine; the flat 15-button rail
+  is now Cursor + **Trend lines** + **Fib & Gann** flyout groups + rect/text/measure. A category
+  button mirrors its last-used tool's icon (TV behaviour). `{active,set}` / `onTool` and read-only
+  gating unchanged. (`#rail` lost `overflow-x:hidden`, which had clipped the flyouts; z-index→3.)
+- **A3 — keep-drawing / lock / clear-all** top-bar toggles (gated in `commitDraft`, the cursor
+  pointerdown, and the Delete handler; `state.keepDrawing` / `state.locked`).
+- **A4 — undo/redo** (`history.js`): a bounded command stack over add/move/style/remove, replayed
+  through the store's existing POST path, with an id-remap across both stacks when a re-add gets a new
+  row id. Ctrl+Z / Ctrl+Y + two top-bar buttons; clear-all and a symbol/tf load reset the stacks.
+- **Latent bug fixed in `base.js`:** the `pointToPixels` logical fallback passed a *fractional* logical
+  to v5's `logicalToCoordinate`, which returns 0 — so any non-bar-aligned anchor projected to x=0.
+  Normal drawing never hits it (clicks snap `ts` to a bar), but it now interpolates between the two
+  bracketing integer logicals (exact for uniform bar spacing; also covers the past-the-last-bar case).
+- **Tests:** the five new kinds round-trip the handler + DB CHECK (`test_drawings_api`), and the
+  grouped rail + controls + history module are on the page (`test_chart_page`). **418 passed, 4 deselected.**
+- **Verified in a browser** (binance feed, local :8799): the flyout rail, all five B1 tools rendering
+  with correct readouts (`infoline +35.000 (+36.84%) 112b 15°`, `trendangle 13°`), and draw→undo→redo
+  round-tripping, console clean. **Not deployed to the VM** (needs `docker compose up -d --build`).
 
 ### Session 15 — 2026-12-13 (deploy the /chart arc to the GCP VM, Claude Code desktop)
 **In one line:** pushed the whole post-session-13 `/chart` arc to GitHub and rebuilt it live on the
