@@ -48,8 +48,8 @@
 
   /* left rail: one button per drawing tool, `cursor` the resting state */
   #rail { position:absolute; inset:44px auto 0 0; width:48px; border-right:1px solid var(--line);
-          background:var(--bg); z-index:1; display:flex; flex-direction:column; align-items:center;
-          gap:4px; padding:6px 0; overflow-y:auto; overflow-x:hidden; scrollbar-width:thin }
+          background:var(--bg); z-index:3; display:flex; flex-direction:column; align-items:center;
+          gap:4px; padding:6px 0; overflow:visible }
   #rail .rsep { width:24px; height:1px; background:var(--line); margin:3px 0; flex:none }
   #rail button { width:34px; height:34px; display:grid; place-items:center; background:transparent;
                  color:var(--muted); border:1px solid transparent; border-radius:6px; cursor:pointer;
@@ -58,6 +58,23 @@
   #rail button.on { color:var(--accent); border-color:var(--accent); background:var(--panel) }
   #rail button:disabled { opacity:.35; cursor:not-allowed }
   #rail button:disabled:hover { color:var(--muted); border-color:transparent }
+  /* grouped rail: category buttons open a flyout of related tools to the right */
+  #rail .rgroup { position:relative; width:100%; display:flex; justify-content:center }
+  #rail .rgbtn { position:relative }
+  #rail .rgcaret { position:absolute; right:2px; bottom:3px; width:0; height:0;
+                   border-left:4px solid currentColor; border-top:3px solid transparent;
+                   border-bottom:3px solid transparent; opacity:.7; pointer-events:none }
+  #rail .rflyout { position:absolute; left:42px; top:0; z-index:6; display:none; flex-direction:column;
+                   gap:2px; padding:6px; min-width:196px; background:var(--panel);
+                   border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 28px rgba(0,0,0,.45) }
+  #rail .rgroup.open .rflyout { display:flex }
+  #rail .rflyout button { width:100%; height:auto; display:flex; align-items:center; gap:10px;
+                          justify-content:flex-start; padding:6px 9px; color:var(--fg);
+                          border:1px solid transparent; border-radius:6px; background:transparent;
+                          font:13px/1 system-ui,sans-serif; white-space:nowrap }
+  #rail .rflyout button:hover { background:var(--bg); border-color:var(--line) }
+  #rail .rflyout button.on { color:var(--accent); border-color:var(--accent) }
+  #rail .rflyout button svg { flex:none }
   #chart { position:absolute; inset:44px 240px 0 48px }
 
   /* top-bar tool icons (fit / screenshot / fullscreen), right-aligned */
@@ -66,6 +83,8 @@
                   color:var(--muted); border:1px solid transparent; border-radius:6px; cursor:pointer; padding:0 }
   #tools button:hover { color:var(--fg); border-color:var(--line) }
   #tools button.on { color:var(--accent); border-color:var(--accent); background:var(--panel) }
+  #tools button:disabled { opacity:.3; cursor:not-allowed }
+  #tools button:disabled:hover { color:var(--muted); border-color:transparent }
   #tools .sep { width:1px; align-self:stretch; margin:6px 3px; background:var(--line) }
 
   /* right watchlist panel: symbol · last · 24h %, click a row to chart it */
@@ -154,6 +173,19 @@
   <span id="hdr" class="muted"></span>
   <span id="status" class="muted"></span>
   <span id="tools">
+    <button id="tool-undo" title="Undo (Ctrl+Z)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M7 8 L3 12 L7 16"/><path d="M3 12 H14 a4 4 0 0 1 0 8 H9"/>
+      </svg>
+    </button>
+    <button id="tool-redo" title="Redo (Ctrl+Y)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M17 8 L21 12 L17 16"/><path d="M21 12 H10 a4 4 0 0 0 0 8 H15"/>
+      </svg>
+    </button>
+    <span class="sep"></span>
     <button id="tool-magnet" title="Magnet — snap drawings to O/H/L/C">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -168,6 +200,25 @@
         <circle cx="12" cy="12" r="3"/>
       </svg>
     </button>
+    <button id="tool-keep" title="Keep drawing — stay on the tool after each draw">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9 3 H15 L14 9 L18 13 H6 L10 9 Z"/><path d="M12 13 V21"/>
+      </svg>
+    </button>
+    <button id="tool-lock" title="Lock drawings — ignore selection and dragging">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11 V8 a4 4 0 0 1 8 0 V11"/>
+      </svg>
+    </button>
+    <button id="tool-clear" title="Remove all drawings on this symbol / timeframe">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 7 H20 M9 7 V5 a1 1 0 0 1 1 -1 H14 a1 1 0 0 1 1 1 V7 M6 7 L7 20 a1 1 0 0 0 1 1 H16 a1 1 0 0 0 1 -1 L18 7"/>
+      </svg>
+    </button>
+    <span class="sep"></span>
     <button id="tool-log" title="Logarithmic / linear price scale">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -205,59 +256,132 @@
       <path d="M5 3 L5 19 L9.5 14.5 L12.5 21 L15 20 L12 13.5 L18.5 13.5 Z"/>
     </svg>
   </button>
-  <button data-tool="trendline" title="Trendline — click, then click again">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-      <path d="M4 20 L20 4"/>
-      <rect x="2" y="18" width="4" height="4" fill="currentColor" stroke="none"/>
-      <rect x="18" y="2" width="4" height="4" fill="currentColor" stroke="none"/>
-    </svg>
-  </button>
-  <button data-tool="hline" title="Horizontal line — one click">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-      <path d="M3 12 L21 12"/>
-      <rect x="10" y="10" width="4" height="4" fill="currentColor" stroke="none"/>
-    </svg>
-  </button>
-  <button data-tool="vline" title="Vertical line — one click">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-      <path d="M12 3 L12 21"/>
-      <rect x="10" y="10" width="4" height="4" fill="currentColor" stroke="none"/>
-    </svg>
-  </button>
-  <button data-tool="ray" title="Ray — click the start, then a point it passes through">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-      <path d="M4 20 L22 4"/>
-      <rect x="2" y="18" width="4" height="4" fill="currentColor" stroke="none"/>
-      <path d="M17 4 L22 4 L22 9"/>
-    </svg>
-  </button>
-  <button data-tool="arrow" title="Arrow — click the tail, then the head">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M4 20 L20 4"/>
-      <path d="M13 4 L20 4 L20 11"/>
-    </svg>
-  </button>
+
+  <!-- Trend-line family: lines, rays, cross lines and the info/angle readouts. -->
+  <div class="rgroup" data-group="trend">
+    <button class="rgbtn" data-group-btn title="Trend lines">
+      <span class="rgicon"></span><span class="rgcaret"></span>
+    </button>
+    <div class="rflyout">
+      <button data-tool="trendline" title="Trendline — click, then click again">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 20 L20 4"/><rect x="2" y="18" width="4" height="4" fill="currentColor" stroke="none"/><rect x="18" y="2" width="4" height="4" fill="currentColor" stroke="none"/>
+        </svg><span>Trend line</span>
+      </button>
+      <button data-tool="ray" title="Ray — click the start, then a point it passes through">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 20 L22 4"/><rect x="2" y="18" width="4" height="4" fill="currentColor" stroke="none"/><path d="M17 4 L22 4 L22 9"/>
+        </svg><span>Ray</span>
+      </button>
+      <button data-tool="extended" title="Extended line — infinite line through two clicks">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 19 L19 5"/><path d="M5 19 L5 14 M5 19 L10 19"/><path d="M19 5 L19 10 M19 5 L14 5"/>
+        </svg><span>Extended line</span>
+      </button>
+      <button data-tool="hray" title="Horizontal ray — one click, runs to the right edge">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 12 L20 12"/><path d="M16 8 L20 12 L16 16"/><rect x="2" y="10" width="4" height="4" fill="currentColor" stroke="none"/>
+        </svg><span>Horizontal ray</span>
+      </button>
+      <button data-tool="hline" title="Horizontal line — one click">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M3 12 L21 12"/><rect x="10" y="10" width="4" height="4" fill="currentColor" stroke="none"/>
+        </svg><span>Horizontal line</span>
+      </button>
+      <button data-tool="vline" title="Vertical line — one click">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M12 3 L12 21"/><rect x="10" y="10" width="4" height="4" fill="currentColor" stroke="none"/>
+        </svg><span>Vertical line</span>
+      </button>
+      <button data-tool="crossline" title="Cross line — one click, full horizontal + vertical">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M12 3 L12 21 M3 12 L21 12"/><rect x="10" y="10" width="4" height="4" fill="currentColor" stroke="none"/>
+        </svg><span>Cross line</span>
+      </button>
+      <button data-tool="arrow" title="Arrow — click the tail, then the head">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 20 L20 4"/><path d="M13 4 L20 4 L20 11"/>
+        </svg><span>Arrow</span>
+      </button>
+      <button data-tool="channel" title="Parallel channel — base line (two clicks), then the parallel">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M3 15 L17 3 M7 21 L21 9"/>
+        </svg><span>Parallel channel</span>
+      </button>
+      <button data-tool="infoline" title="Info line — trendline with Δ / % / bars / angle readout">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 21 L13 11"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><path d="M15 8 H19"/>
+        </svg><span>Info line</span>
+      </button>
+      <button data-tool="trendangle" title="Trend angle — trendline with its angle">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 20 L20 7"/><path d="M4 20 L20 20"/><path d="M11 20 A7 7 0 0 0 9.4 16.3"/>
+        </svg><span>Trend angle</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Fib & Gann: retracement/extension/time, pitchfork, Gann fan & box. -->
+  <div class="rgroup" data-group="fibgann">
+    <button class="rgbtn" data-group-btn title="Fib &amp; Gann">
+      <span class="rgicon"></span><span class="rgcaret"></span>
+    </button>
+    <div class="rflyout">
+      <button data-tool="fib" title="Fib retracement — click both ends of the move">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 4 L20 4 M4 9 L20 9 M4 14 L20 14 M4 20 L20 20"/>
+        </svg><span>Fib retracement</span>
+      </button>
+      <button data-tool="fibext" title="Trend-based fib extension — three clicks">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 20 L9 8 L14 14"/><path d="M12 5 H21 M12 10 H21 M12 15 H21 M12 20 H21" opacity=".7"/>
+        </svg><span>Fib extension</span>
+      </button>
+      <button data-tool="fibtime" title="Fib time zone — two clicks set one unit">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 4 V20 M8 4 V20 M14 4 V20 M22 4 V20"/>
+        </svg><span>Fib time zone</span>
+      </button>
+      <button data-tool="pitchfork" title="Pitchfork — handle, then the two prongs">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 20 L12 10 M9 4 L9 14 M15 4 L15 14 M9 9 H15"/>
+        </svg><span>Pitchfork</span>
+      </button>
+      <button data-tool="gannfan" title="Gann fan — pivot, then the 1×1 point">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 20 L21 20 M4 20 L21 14 M4 20 L21 8 M4 20 L21 3 M4 20 L12 3"/>
+        </svg><span>Gann fan</span>
+      </button>
+      <button data-tool="gannbox" title="Gann box — opposite corners">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="4" width="16" height="16"/><path d="M4 12 H20 M12 4 V20" opacity=".6"/>
+        </svg><span>Gann box</span>
+      </button>
+    </div>
+  </div>
+
+  <span class="rsep"></span>
   <button data-tool="rect" title="Rectangle — click one corner, then the opposite one">
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
          stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
       <rect x="4" y="6" width="16" height="12"/>
-    </svg>
-  </button>
-  <button data-tool="channel" title="Parallel channel — base line (two clicks), then the parallel">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-      <path d="M3 15 L17 3 M7 21 L21 9"/>
-    </svg>
-  </button>
-  <button data-tool="fib" title="Fib retracement — click both ends of the move">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-      <path d="M4 4 L20 4 M4 9 L20 9 M4 14 L20 14 M4 20 L20 20"/>
     </svg>
   </button>
   <button data-tool="text" title="Text — click where the note goes">
@@ -271,39 +395,6 @@
          stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <rect x="3" y="8" width="18" height="8"/>
       <path d="M7 8 L7 12 M11 8 L11 11 M15 8 L15 12 M19 8 L19 11"/>
-    </svg>
-  </button>
-  <span class="rsep"></span>
-  <button data-tool="fibext" title="Trend-based fib extension — three clicks">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M3 20 L9 8 L14 14"/>
-      <path d="M12 5 H21 M12 10 H21 M12 15 H21 M12 20 H21" opacity=".7"/>
-    </svg>
-  </button>
-  <button data-tool="fibtime" title="Fib time zone — two clicks set one unit">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-      <path d="M4 4 V20 M8 4 V20 M14 4 V20 M22 4 V20"/>
-    </svg>
-  </button>
-  <button data-tool="pitchfork" title="Pitchfork — handle, then the two prongs">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M4 20 L12 10 M9 4 L9 14 M15 4 L15 14 M9 9 H15"/>
-    </svg>
-  </button>
-  <button data-tool="gannfan" title="Gann fan — pivot, then the 1×1 point">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M4 20 L21 20 M4 20 L21 14 M4 20 L21 8 M4 20 L21 3 M4 20 L12 3"/>
-    </svg>
-  </button>
-  <button data-tool="gannbox" title="Gann box — opposite corners">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
-      <rect x="4" y="4" width="16" height="16"/>
-      <path d="M4 12 H20 M12 4 V20" opacity=".6"/>
     </svg>
   </button>
 </div>

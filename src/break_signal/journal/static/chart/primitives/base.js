@@ -10,6 +10,7 @@ export const HIT_PX = 6;
 const HANDLE_PX = 4;                 // half-width of a selection handle square
 const HANDLE_FILL = '#171a21';       // the pane background, so handles read as knobs
 const DEFAULT_COLOR = '#a78bfa';
+const LABEL_TEXT = '#f1f3f7';        // readout text on a coloured chip
 
 /** Epoch seconds back to epoch milliseconds, the unit the drawings table stores.
  *
@@ -79,10 +80,21 @@ export function pointToPixels(ctx, point) {
   let x = scale.timeToCoordinate(t);
   if (x === null) {
     // There is no bar at this time — the anchor sits past the newest candle (the
-    // chart's rightOffset leaves room there) or before the oldest one, and
-    // timeToCoordinate is null for both. Go through the logical index instead.
+    // chart's rightOffset leaves room there), before the oldest one, or between
+    // two bars (a `ts` that is not on the grid). Go through the logical index.
+    // v5's logicalToCoordinate maps an integer logical to a pixel but returns 0
+    // for a fractional one, so interpolate between the two bracketing integers —
+    // bar spacing is uniform, so this is exact, and an integer logical (the
+    // past-the-end case) interpolates to itself.
     const logical = timeToLogical(barGrid(series), t);
-    x = logical === null ? null : scale.logicalToCoordinate(logical);
+    if (logical === null) {
+      x = null;
+    } else {
+      const lo = Math.floor(logical);
+      const xlo = scale.logicalToCoordinate(lo);
+      const xhi = scale.logicalToCoordinate(lo + 1);
+      x = (xlo === null || xhi === null) ? null : xlo + (xhi - xlo) * (logical - lo);
+    }
   }
   return x === null ? null : { x, y };
 }
@@ -152,6 +164,25 @@ export function strokeHandle(scope, p, color) {
   c.rect(p.x * hr - w, p.y * vr - h, w * 2, h * 2);
   c.fill();
   c.stroke();
+  c.restore();
+}
+
+/** A filled text chip centred on a media-pixel point — the readout label shape
+ *  the measuring tools and info lines share. Pure painting, like strokeSegment. */
+export function fillLabel(scope, text, cx, cy, { color, textColor = LABEL_TEXT, size = 12 } = {}) {
+  const { context: c, horizontalPixelRatio: hr, verticalPixelRatio: vr } = scope;
+  c.save();
+  c.font = `${size * vr}px sans-serif`;
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  const pad = 6 * hr;
+  const tw = c.measureText(text).width;
+  const x = cx * hr;
+  const y = cy * vr;
+  c.fillStyle = color;
+  c.fillRect(x - tw / 2 - pad, y - (size * vr) / 2 - 3 * vr, tw + pad * 2, size * vr + 6 * vr);
+  c.fillStyle = textColor;
+  c.fillText(text, x, y);
   c.restore();
 }
 

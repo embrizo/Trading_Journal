@@ -432,7 +432,8 @@ def _make_alerts_handler(cfg: "Config", db: JournalDB, respond):
 
 
 DRAWING_KINDS = ("trendline", "hline", "ray", "rect", "fib", "text", "vline", "arrow", "channel",
-                 "fibext", "fibtime", "pitchfork", "gannfan", "gannbox")
+                 "fibext", "fibtime", "pitchfork", "gannfan", "gannbox",
+                 "extended", "hray", "crossline", "infoline", "trendangle")
 
 
 def _check_points(points: Any) -> list[dict]:

@@ -65,10 +65,17 @@ _P3 = [{"ts": 1700000000000, "price": 0.0000035},
     ("pitchfork", _P3),
     ("gannfan", _P2),
     ("gannbox", _P2),
+    # Trend-line family added with the v6 migration (/chart Phase B1)
+    ("extended", _P2),
+    ("hray", _P1),
+    ("crossline", _P1),
+    ("infoline", _P2),
+    ("trendangle", _P2),
 ])
 def test_new_drawing_kinds_are_accepted_and_round_trip(kind, pts):
-    """The added kinds (v4: vline/arrow/channel; v5: fib*/gann*) must be allowed
-    by both the handler and the DB CHECK, or the page could draw what it cannot save."""
+    """The added kinds (v4: vline/arrow/channel; v5: fib*/gann*; v6: trend-line
+    family) must be allowed by both the handler and the DB CHECK, or the page
+    could draw what it cannot save."""
     app, db = _app()
 
     async def go():

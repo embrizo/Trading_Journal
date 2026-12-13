@@ -337,6 +337,36 @@ def test_new_drawing_tools_wired_through_the_page():
     db.close()
 
 
+def test_trend_line_family_and_ui_phase_a_b1_wired():
+    """Phase B1 kinds (extended/hray/crossline/infoline/trendangle), the Phase A
+    grouped drawing rail, and the keep/lock/clear/undo/redo controls are on the page."""
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            body = await (await c.get("/chart")).text()
+            b1 = ("extended", "hray", "crossline", "infoline", "trendangle")
+            for tool in b1:
+                assert f'data-tool="{tool}"' in body, tool
+            for mod in b1:
+                r = await c.get(f"/static/chart/primitives/{mod}.js")
+                assert r.status == 200, mod
+                assert "extends DrawingPrimitive" in await r.text(), mod
+            store = await (await c.get("/static/chart/drawings.js")).text()
+            for kind in b1:
+                assert kind in store, kind
+            # A1: the rail is grouped into category flyouts, not one flat list
+            assert "data-group-btn" in body and 'class="rgroup"' in body
+            # A4: undo/redo run through a bounded history module wired into main.js
+            hist = await (await c.get("/static/chart/history.js")).text()
+            assert "class History" in hist and "undoStack" in hist
+            main = await (await c.get("/static/chart/main.js")).text()
+            assert "History(" in main and "keepDrawing" in main and "state.locked" in main
+
+    asyncio.run(go())
+    db.close()
+
+
 def test_indicators_menu_and_chart_controls_wired():
     app, db = _app()
 
@@ -346,7 +376,8 @@ def test_indicators_menu_and_chart_controls_wired():
             assert 'id="ind-menu"' in body
             for ind in ("ema20", "ema50", "bb", "macd"):
                 assert f'data-ind="{ind}"' in body, ind
-            for ctl in ("tool-magnet", "tool-log", "tool-hide"):
+            for ctl in ("tool-magnet", "tool-log", "tool-hide",
+                        "tool-keep", "tool-lock", "tool-clear", "tool-undo", "tool-redo"):
                 assert f'id="{ctl}"' in body, ctl
             main = await (await c.get("/static/chart/main.js")).text()
             # every study the API now emits is consumed by the page

@@ -11,6 +11,7 @@ import { attachWatchlist } from './watchlist.js';
 import { levelsHtml } from './levels.js';
 import { TextNote } from './primitives/text.js';
 import { Measure } from './primitives/measure.js';
+import { History } from './history.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -24,7 +25,8 @@ export const state = { chart: null, price: null, panes: null, cfg: {}, symbol: '
                        lineSeries: [], markers: null, legend: null,
                        drawings: null, toolbar: null, drawTools: null, watchlist: null,
                        magnet: false, candleByTime: null, drawingsHidden: false,
-                       macdSeries: null, lastInd: null };
+                       macdSeries: null, lastInd: null,
+                       keepDrawing: false, locked: false, history: null };
 
 const MACD_LINE = '#a78bfa';
 const MACD_SIGNAL = '#e9c46a';
@@ -191,14 +193,30 @@ function syncPicker() {
     `<button class="wd${n === w ? ' on' : ''}" data-width="${n}" title="width ${n}"><i style="height:${n}px"></i></button>`).join('');
 }
 
+/** Enable the undo / redo buttons only when there is something to replay. */
+function syncHist() {
+  const h = state.history;
+  const ro = !state.drawings || state.drawings.readOnly;
+  const u = $('#tool-undo');
+  const r = $('#tool-redo');
+  if (u) u.disabled = ro || !h || !h.canUndo();
+  if (r) r.disabled = ro || !h || !h.canRedo();
+}
+
 function attachStylePicker() {
   $('#style').addEventListener('click', async (e) => {
     const b = e.target.closest('button');
     const sel = state.drawings.selected;
     if (!b || !sel || sel.id == null) return;
+    const before = { ...sel.style };
     const style = b.dataset.color ? { color: b.dataset.color } : { width: Number(b.dataset.width) };
     try {
       await state.drawings.update(sel.id, null, style);
+      if (state.history) {
+        state.history.record({ type: 'update', id: sel.id,
+                               before: { style: before }, after: { style: { ...sel.style } } });
+        syncHist();
+      }
     } catch (err) {
       setStatus(`style not saved: ${err.message}`, true);
     }
@@ -226,6 +244,7 @@ function attachDrawTools(el) {
 
   const fail = (e) => setStatus(`drawing not saved: ${e.message}`, true);
   const anchorsOf = (p) => JSON.stringify(p.toJSON().points);
+  const rec = (cmd) => { if (state.history) { state.history.record(cmd); syncHist(); } };
 
   /** Pointer position in the chart's own pixel space: #chart has no padding, so
    *  the container's top-left is the price pane's origin. */
@@ -266,11 +285,17 @@ function attachDrawTools(el) {
   async function commitDraft() {
     const d = draft;
     draft = null;
-    state.toolbar.set('cursor');
+    // Keep-drawing on: stay on the tool so the next press starts another of the
+    // same kind (TradingView's "stay in drawing mode"); off: fall back to cursor.
+    if (!state.keepDrawing) state.toolbar.set('cursor');
     if (!d) return;
     if (d.prim instanceof Measure) { ruler = d.prim; return; }
     try {
       await store.commit(d.prim);
+      if (d.prim.id != null) {
+        const j = d.prim.toJSON();
+        rec({ type: 'add', id: d.prim.id, kind: d.prim.kind, points: j.points, style: j.style });
+      }
     } catch (e) {
       fail(e);
     }
@@ -332,6 +357,8 @@ function attachDrawTools(el) {
     if (!d || d.prim.id == null || anchorsOf(d.prim) === d.before) return;
     try {
       await store.update(d.prim.id);
+      rec({ type: 'update', id: d.prim.id,
+            before: { points: JSON.parse(d.before) }, after: { points: d.prim.toJSON().points } });
     } catch (e) {
       fail(e);
     }
@@ -343,6 +370,7 @@ function attachDrawTools(el) {
     const p = at(e);
     if (!inPricePane(p.y)) return;
     if (tool !== 'cursor') { place(p); return; }
+    if (state.locked) return;              // drawings locked: no selecting or dragging
     const hit = store.at(p.x, p.y);
     store.select(hit);
     syncPicker();
@@ -387,6 +415,17 @@ function attachDrawTools(el) {
   window.addEventListener('keydown', (e) => {
     const t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if ((e.ctrlKey || e.metaKey) && (e.key === 'z' || e.key === 'Z') && !e.shiftKey) {
+      e.preventDefault();
+      if (state.history) state.history.undo().then(() => { syncPicker(); syncHist(); }, fail);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey)
+        && ((e.key === 'y' || e.key === 'Y') || ((e.key === 'z' || e.key === 'Z') && e.shiftKey))) {
+      e.preventDefault();
+      if (state.history) state.history.redo().then(() => { syncPicker(); syncHist(); }, fail);
+      return;
+    }
     if (e.key === 'Escape') {
       cancelDraft();
       dropRuler();
@@ -396,11 +435,13 @@ function attachDrawTools(el) {
       return;
     }
     if (e.key !== 'Delete' && e.key !== 'Backspace') return;
-    if (store.readOnly) return;
+    if (store.readOnly || state.locked) return;
     const sel = store.selected;
     if (!sel || sel.id == null) return;
     e.preventDefault();
-    store.remove(sel.id).then(syncPicker, fail);
+    const j = sel.toJSON();
+    const snap = { type: 'remove', id: sel.id, kind: sel.kind, points: j.points, style: j.style };
+    store.remove(sel.id).then(() => { rec(snap); syncPicker(); }, fail);
   });
 
   function setTool(next) {
@@ -426,6 +467,8 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
   state.symbol = symbol;
   state.tf = tf;
   syncUi();
+  // A load is a new instrument (or reload): drawings undo/redo starts fresh.
+  if (state.history) { state.history.reset(); syncHist(); }
   // A finished ruler measured the bars that are about to be replaced: its price
   // delta and bar count would be read off different data.
   if (state.drawTools) state.drawTools.dropRuler();
@@ -529,6 +572,7 @@ export async function boot() {
   }
   const canWrite = !!state.cfg.writes;
   state.drawings = new DrawingStore({ chart: state.chart, series: state.price, readOnly: !canWrite });
+  state.history = new History(state.drawings);
   state.drawTools = attachDrawTools($('#chart'));
   state.toolbar = attachToolbar($('#rail'),
                                 { onTool: (t) => state.drawTools.setTool(t), canWrite });
@@ -582,6 +626,47 @@ export async function boot() {
     if (state.drawingsHidden) { state.drawings.detachAll(); syncPicker(); }
     else await loadDrawings(state.symbol, state.tf);
   });
+
+  // Keep-drawing: stay on the tool after each commit (attachDrawTools reads the flag).
+  $('#tool-keep').addEventListener('click', () => {
+    state.keepDrawing = !state.keepDrawing;
+    $('#tool-keep').classList.toggle('on', state.keepDrawing);
+  });
+  // Lock: existing drawings ignore selection and dragging; drawing new ones still works.
+  $('#tool-lock').addEventListener('click', () => {
+    state.locked = !state.locked;
+    $('#tool-lock').classList.toggle('on', state.locked);
+    if (state.locked) { state.drawings.select(null); syncPicker(); }
+  });
+  // Clear-all: drop every drawing on this instrument, once confirmed.
+  $('#tool-clear').addEventListener('click', async () => {
+    if (state.drawings.readOnly) return;
+    const n = state.drawings.all().length;
+    if (!n || !window.confirm(`Remove all ${n} drawing(s) on ${state.symbol} ${state.tf}?`)) return;
+    try {
+      await state.drawings.clear();
+      if (state.history) { state.history.reset(); syncHist(); }
+    } catch (e) {
+      setStatus(`clear failed: ${e.message}`, true);
+    }
+    syncPicker();
+  });
+  // Writes off: the drawing-management controls have nothing to act on.
+  if (!canWrite) for (const id of ['#tool-keep', '#tool-lock', '#tool-clear']) {
+    const b = $(id);
+    if (b) { b.disabled = true; b.title = 'read-only — set web.write_token to draw'; }
+  }
+
+  // Undo / redo the drawing history (also bound to Ctrl+Z / Ctrl+Y in attachDrawTools).
+  $('#tool-undo').addEventListener('click', () => {
+    if (state.history) state.history.undo().then(() => { syncPicker(); syncHist(); },
+                                                 (e) => setStatus(`undo failed: ${e.message}`, true));
+  });
+  $('#tool-redo').addEventListener('click', () => {
+    if (state.history) state.history.redo().then(() => { syncPicker(); syncHist(); },
+                                                 (e) => setStatus(`redo failed: ${e.message}`, true));
+  });
+  syncHist();
 
   // Indicators menu: a dropdown of optional studies, each toggling the
   // visibility of series the page already loaded. MACD also opens its pane.

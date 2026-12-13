@@ -21,6 +21,11 @@ import { Pitchfork } from './primitives/pitchfork.js';
 import { GannFan } from './primitives/gannfan.js';
 import { GannBox } from './primitives/gannbox.js';
 import { TextNote } from './primitives/text.js';
+import { Extended } from './primitives/extended.js';
+import { HRay } from './primitives/hray.js';
+import { CrossLine } from './primitives/crossline.js';
+import { InfoLine } from './primitives/infoline.js';
+import { TrendAngle } from './primitives/trendangle.js';
 
 const API = '/api/drawings';
 
@@ -30,6 +35,7 @@ export const KINDS = {
   trendline: Trendline, hline: HLine, vline: VLine, ray: Ray, arrow: Arrow,
   rect: Rect, channel: Channel, fib: Fib, text: TextNote,
   fibext: FibExt, fibtime: FibTime, pitchfork: Pitchfork, gannfan: GannFan, gannbox: GannBox,
+  extended: Extended, hray: HRay, crossline: CrossLine, infoline: InfoLine, trendangle: TrendAngle,
 };
 
 export class DrawingStore {
@@ -220,6 +226,16 @@ export class DrawingStore {
     if (!this.symbol || !this.tf) return false;
     await postJSON(API, { action: 'clear', symbol: this.symbol, tf: this.tf });
     this.detachAll();
+  }
+
+  /** Replace a drawing's anchors in place, then it repaints — used by undo/redo
+   *  to move a drawing back before the write that persists the change. */
+  setPoints(id, points) {
+    const p = this.byId(id);
+    if (!p || !Array.isArray(points)) return;
+    p.points = points.map(q => ({ ts: Number(q.ts), price: Number(q.price) }));
+    p.updateAllViews();
+    p.requestUpdate();
   }
 
   /** Make `p` the selection (null deselects); both sides repaint their handles. */
