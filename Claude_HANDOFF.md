@@ -1,6 +1,6 @@
 # Claude handoff — Break Signal
 
-**Last Updated:** 2026-12-04 (session 14 — write-up of the 2026-11-27/28 `/chart` follow-up commits)
+**Last Updated:** 2026-12-13 (session 15 — deployed the `/chart` arc live to the GCP VM)
 **Workspace:** two clones exist — `D:\etc\Program\7Days\Trading_Journal` (session 7) and
 `G:\7Days\Trading_Journal` (sessions 1–6, 8, 12). Neither is canonical; the remote is.
 Pull before working, and check `git status` in the *other* clone before assuming it is idle.
@@ -197,10 +197,10 @@ renders on `/` with real data** on the GCP VM, from a screenshot the user showed
 dashboard — the curve ramps and plateaus at the ALL-TIME `total R` (86.71 over 12 trades), i.e. the
 real `setData(equity_curve…)` path, not the synthetic points session 13 injected from the console.
 The watchlist and one-shot price-alerts panels (#16 SOL, #10 TAO armed) are live there too, and
-candles + 6 engine trendlines + markers rendered on ZEC 1D. **Not** settled by that screenshot:
-whether the VM runs the v5.3.0 build or still the old 4.2.0 one — both render — so a
-`docker compose up -d --build` + hard refresh is still the way to be sure the migrated dashboard is
-the one deployed.
+candles + 6 engine trendlines + markers rendered on ZEC 1D. **Settled (2026-12-13, session 15):**
+the VM now runs the current build — `/chart` with the 14 drawing tools, Fib/Gann and MACD is live
+on it (see the session-15 log). The build on 2026-12-13 15:08 UTC was the first to carry the whole
+post-session-13 chart arc; before it the VM had been on a 2026-10-26 image for ~7 weeks.
 
 0. **Journal + AI coach — all code done (J0–J6, 2026-09-20); Gemini backend done (commit `24aa7a5`).** **Live checks still owed:** (a) `.mcp.json` loads in a fresh Claude Code session (confirmed 2026-09-20); (b) ~~a real LLM call~~ **`/ask` done 2026-09-23**; **`/review` and the weekly narrative done 2026-09-24** on Gemini, against a scratch copy of the journal (one trade closed there so there was something to review). Only the Anthropic path (`ai.provider: anthropic`) is still untested live; (c) ~~Telegram bot~~ **mostly done 2026-09-23** — `/help` and `/trade` verified live over a real bot token; send `/stats` once to close it out; (d) OKX from a machine where it isn't blocked (403/DNS-blocked on two different machines/ISPs so far — `exchange: binance` is the working fallback); (e) Pi: `docker compose up -d --build`, open `http://<pi>:8787/`.
 0b. ~~WS idle timeout~~ — **done 2026-09-24.** `binance_ws.IDLE_TIMEOUT_S = 60` (klines push every ~250 ms) and `okx_ws.IDLE_TIMEOUT_S = 90`, the latter counted from the last message of *any* kind, pong included, so an unanswered ping can no longer keep a mute socket alive for ever. Both raise `ConnectionError` into the existing reconnect/backoff and log a warning naming the silence. 5 tests drive a fake socket that connects and then says nothing.
@@ -224,6 +224,41 @@ the one deployed.
 7. **Tighten the backtest if you lean on it further** — the exit rule is a neutral proxy, and costs are still not modelled. `--rr` / `--horizon` sweeps would show how sensitive the 1D edge is; fees + funding would show whether 4H is merely break-even or actually negative net. Neither is built.
 
 ## Session log
+
+### Session 15 — 2026-12-13 (deploy the /chart arc to the GCP VM, Claude Code desktop)
+**In one line:** pushed the whole post-session-13 `/chart` arc to GitHub and rebuilt it live on the
+GCP VM — the dashboard and `/chart` on `35.254.147.164:8787` now run the 14-tool build.
+
+- **The chart work had never been pushed.** Local `main` was **29 commits ahead** of `origin/main`
+  (`fa5d7c0`), i.e. the entire `/chart` arc (planning `f0a0391` → Fib/Gann `bb7130c`) plus the
+  session-14 handoff commit lived only on the `G:` clone. A fast-forward `git push` put them on
+  `origin` (`→ 69a18c0`). The handoff's "everything pushed and in sync" was stale.
+- **Credential gotcha:** the machine's Git Credential Manager was logged in as `safetyenvisoft-byte`
+  (no write access) → `git push` 403'd. Fixed with `gh auth setup-git` so git uses the `gh` CLI's
+  token, which is authed as `embrizo` (the repo owner, `repo` scope). This is a persistent change to
+  the global git credential helper on the `G:` machine — benign, routes GitHub creds through `gh`.
+- **The VM.** Instance `break-signal`, zone `us-central1-a`, **project `tradingjornal-510506`** (not
+  the gcloud default `hidden-capsule-n6tp2`, whose Compute API isn't even enabled — so pass
+  `--project=tradingjornal-510506` to every `gcloud compute` call). SSH as `gcloud compute ssh
+  break-signal --zone=us-central1-a --project=tradingjornal-510506`. **The repo lives at
+  `/home/g3mbr1z0/Trading_Journal`** (owner `g3mbr1z0`), *not* under the `embri` login gcloud ssh
+  gives you — run git as `sudo -H -u g3mbr1z0 git …` and docker as `sudo docker …` (embri has
+  passwordless sudo; g3mbr1z0 owns the compose project either way since it is named by the dir).
+- **Deploy:** `git pull --ff-only` (public repo, no auth needed) → `sudo AI_ENABLED=1 docker compose
+  up -d --build`, run detached with `nohup … >/tmp/deploy.log 2>&1 &` and polled, since the e2-micro
+  build takes ~6 min (base deps 93s, AI deps 176s — anthropic 1.17 / google-genai 2.34 / mcp 1.30 —
+  COPY src/ 4s, **image export/unpack 302s** on the standard disk). New image `break-signal:latest`
+  717 MB; **container recreated 2026-12-13 15:08 UTC** — the old container kept running through the
+  build, so downtime was only the few-second recreate.
+- **Verified live:** container came up clean — `9 watcher(s) + telegram bot + report scheduler +
+  nightly backup + price feed + web :8787`, `writes enabled at /api/drawings`, all 9 OKX watchers
+  backfilled and subscribed (**OKX works from GCP**; the VM stays `exchange: okx`, transient 429s on
+  the simultaneous backfill retried fine), no traceback, schema v4/v5 drawing migrations ran on the
+  production journal without error. `http://35.254.147.164:8787/chart` renders on OKX SOL 1D with the
+  **14 drawing tools + measure, Indicators (EMA/BB/MACD), Fib/Gann, LWC 5.3.0**, the S/R table, the
+  13-symbol live watchlist, and **a clean console**. `/tmp/deploy.log` left on the VM (harmless).
+- **Not done:** `config.yaml`/`.env` on the VM were untouched (gitignored, preserved). The Pi path is
+  still not run. No live price-alert fire exercised this session.
 
 ### Session 13 — 2026-11-27 (worktree `tradingview-chart`, Claude Code desktop)
 **In one line:** built a TradingView-style `/chart` page (three panes, seven persisted drawing tools, coach read access) on Lightweight Charts 5.3.0, then migrated the live dashboard off 4.2.0 so there is one library version.
