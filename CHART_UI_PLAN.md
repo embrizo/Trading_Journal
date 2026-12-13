@@ -1,6 +1,6 @@
 # `/chart` — TradingView-parity UI + new drawing tools (implementation plan)
 
-**Created:** 2026-12-13 (session 15/16) · **Owner page:** [`web.py`](src/break_signal/journal/web.py) `/chart`
+**Created:** 2026-12-13 (session 15) · **Owner page:** [`web.py`](src/break_signal/journal/web.py) `/chart`
 **Baseline:** sessions 13–15 shipped the page; 14 drawing kinds + measure, 3 panes, EMA/BB/MACD,
 watchlist, S/R table, magnet/log/hide/fit/PNG/fullscreen, deployed live on the GCP VM.
 
@@ -19,7 +19,7 @@ breaking the project's rules: no build step, vanilla ES modules, Lightweight Cha
 
 ## Where TradingView is ahead of us today (gap analysis)
 
-Grounded in the live TV chart (2026-12-13). Columns: **have** = already in `/chart`, **gap** = missing.
+Grounded in the live TV chart (2026-12-13). The **`/chart` today** column is what we already have; the **Gap** column is what's missing.
 
 | Area | TradingView | `/chart` today | Gap |
 |---|---|---|---|
@@ -62,7 +62,8 @@ established — see `Claude_HANDOFF.md` "/chart conventions"):
    `web.py` `DRAWING_KINDS`. One migration per batch of new kinds, not per kind.
 
 Anything the shape needs to *compute* (Heikin-Ashi candles, a chart-type transform, pattern ratios
-a label shows) is produced by **`core/indicators.py` / `tools.py`** and shipped on `/api/chart`.
+a label shows) is produced in Python — series/transforms in **`core/indicators.py`**, any price/R
+metric in **`analytics.py`** (never `tools.py`, per CLAUDE.md) — and shipped on `/api/chart`.
 
 ---
 
@@ -116,8 +117,8 @@ difficulty. Batch the DB CHECK migration per sub-phase (one `_migrate_vN` for th
   `anchoredtext`. Mostly text/glyph rendering on 1 anchor. **Effort: M.**
 - **B4 · Positions & ranges (trader-facing, high value for a journal).** `longpos`/`shortpos`
   (entry + stop + target boxes with R:R and % labels — the numbers come from **Python**, a tiny
-  `tools` helper, not JS), `pricerange`, `daterange`, `datepricerange`, `barspattern`. **Effort: L**
-  (the label maths must live server-side or in `analytics`-style helpers, per the rule).
+  `analytics.py` helper, not JS), `pricerange`, `daterange`, `datepricerange`, `barspattern`. **Effort: L**
+  (the R:R / % label maths must live in `analytics.py`, per CLAUDE.md — not `tools.py`).
 - **B5 · Fib & Gann extras.** `fibchannel`, `fibspeedfan`, `fibcircle`. Reuse the fib ratio set.
   **Effort: M.**
 - **B6 · Patterns (stretch — do last, or skip).** `xabcd`, `headshoulders`, `abcd`, `threedrives`,
@@ -169,9 +170,10 @@ tools" and starts feeling like TradingView, and it needs **one** DB migration (v
 ## Constraints & review focus (carry over from the session-13 plan)
 
 - **No build step, no npm, vanilla ES modules.** Lightweight Charts stays pinned to **5.3.0**.
-- **No arithmetic in JS.** HA candles, position R:R, pattern/fib ratio labels → `core/indicators.py`
-  or `tools.py`, shipped on `/api/chart`. The committed test that asserts `main.js` has no `/1000`
-  guards the ms↔s rule; keep that spirit.
+- **No arithmetic in JS.** HA candles and indicator series → `core/indicators.py`; any price/R
+  metric (position R:R, % P/L) → `analytics.py` (CLAUDE.md: the only place prices/R are computed) —
+  shipped on `/api/chart`. The committed test that asserts `main.js` has no `/1000` guards the ms↔s
+  rule; keep that spirit.
 - **Reads open, writes need `web.write_token`.** New write paths (if any) use `hmac.compare_digest`
   and the read-only rail degradation must still hold (Phase A buttons disable when writes are off).
 - **Drawings bypass `journal/tools.py` for writes** by design; they are page state, not trade
