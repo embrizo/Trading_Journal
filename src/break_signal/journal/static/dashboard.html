@@ -17,6 +17,9 @@
   header h1 { font-size:16px; margin:0 12px 0 0; font-weight:600 }
   select, button { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:inherit }
   button { cursor:pointer } button:hover { border-color:var(--accent) }
+  #openchart { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:6px;
+               padding:6px 10px; font:inherit; text-decoration:none; display:inline-flex; align-items:center; gap:4px }
+  #openchart:hover { border-color:var(--accent) }
   main { display:grid; grid-template-columns: 2fr 1fr; gap:12px; padding:12px 16px }
   @media (max-width: 1000px) { main { grid-template-columns:1fr } }
   .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; min-width:0; overflow:hidden }
@@ -68,6 +71,7 @@
   <datalist id="symbol-list"></datalist>
   <select id="tf"></select>
   <button id="reload">Reload</button>
+  <a id="openchart" href="/chart" title="Open the full TradingView-style chart">Chart ↗</a>
   <span id="status" class="muted"></span>
 </header>
 <section id="cmdbar">
@@ -163,6 +167,10 @@ const eqSeries = eqChart.addSeries(LightweightCharts.LineSeries, { color: '#a78b
 
 async function loadChart(fit = true) {
   const symbol = $('#symbol').value, tf = $('#tf').value;
+  // Keep the "Chart ↗" link pointed at whatever is charted here, so /chart opens
+  // on the same instrument. Runs on every symbol/tf change, reload and watch pick.
+  const oc = $('#openchart');
+  if (oc) oc.href = `/chart?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}`;
   // `fit` = a manual load (fit the view + show status). Auto-refresh passes
   // false so the viewer's zoom/pan is preserved and the status bar doesn't blink.
   if (fit) $('#status').textContent = 'loading chart…';

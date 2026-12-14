@@ -33,6 +33,8 @@ export function attachWatchlist({ el, onPick }) {
   let prices = {};
   let active = '';
   let timer = null;
+  let rowEls = new Map();    // symbol → row <button>, reused across polls
+  let rendered = [];         // the symbol list the DOM currently holds
 
   function row(sym) {
     const p = prices[sym] || {};
@@ -44,10 +46,44 @@ export function attachWatchlist({ el, onPick }) {
       + `<span class="wl-chg ${cls}">${chgTxt(p)}</span></button>`;
   }
 
+  const sameList = (a, b) => a.length === b.length && a.every((s, i) => s === b[i]);
+
+  /** Rebuild the row set — only when symbols are added or removed on the
+   *  dashboard, since replacing the nodes is what drops an in-flight click. */
+  function rebuild() {
+    if (!symbols.length) {
+      body.innerHTML = '<div class="wl-empty muted">empty — add symbols on the dashboard</div>';
+      rowEls = new Map();
+      rendered = [];
+      return;
+    }
+    body.innerHTML = symbols.map(row).join('');
+    rowEls = new Map();
+    for (const btn of body.querySelectorAll('.wl-row')) rowEls.set(btn.dataset.wl, btn);
+    rendered = symbols.slice();
+  }
+
+  /** Update one existing row's price, change and active state without replacing it. */
+  function updateRow(btn, sym) {
+    const p = prices[sym] || {};
+    const ch = p.change24h;
+    const cls = ch == null || !Number.isFinite(ch) ? 'muted' : (ch >= 0 ? 'up' : 'dn');
+    btn.classList.toggle('on', sym === active);
+    const last = btn.querySelector('.wl-last');
+    const chg = btn.querySelector('.wl-chg');
+    if (last) last.textContent = lastTxt(p);
+    if (chg) { chg.textContent = chgTxt(p); chg.className = `wl-chg ${cls}`; }
+  }
+
+  /** Reflect current symbols/prices/active onto the DOM. Reuses the row nodes
+   *  whenever the symbol set is unchanged, so a click is never lost to a repaint
+   *  landing between pointerdown and pointerup. */
   function paint() {
-    body.innerHTML = symbols.length
-      ? symbols.map(row).join('')
-      : '<div class="wl-empty muted">empty — add symbols on the dashboard</div>';
+    if (!sameList(symbols, rendered)) { rebuild(); return; }
+    for (const sym of symbols) {
+      const btn = rowEls.get(sym);
+      if (btn) updateRow(btn, sym);
+    }
   }
 
   async function refresh() {
@@ -74,7 +110,9 @@ export function attachWatchlist({ el, onPick }) {
   function setActive(sym) {
     if (sym === active) return;
     active = sym || '';
-    paint();
+    // Toggle the highlight on the existing rows in place — no rebuild, so a row
+    // click that triggered this load is never dropped by a node swap.
+    for (const [s, btn] of rowEls) btn.classList.toggle('on', s === active);
   }
 
   if (timer) clearTimeout(timer);
