@@ -1,15 +1,13 @@
 # Claude handoff — Break Signal
 
-**Last Updated:** 2026-12-13 (session 15 — deployed the `/chart` arc live to the GCP VM)
+**Last Updated:** 2026-12-14 (session 17 — chart review fixes + watchlist/link, redeployed to the GCP VM)
 **Workspace:** two clones exist — `D:\etc\Program\7Days\Trading_Journal` (session 7) and
 `G:\7Days\Trading_Journal` (sessions 1–6, 8, 12). Neither is canonical; the remote is.
 Pull before working, and check `git status` in the *other* clone before assuming it is idle.
-**⚠ Sync status (2026-10-12):** `origin/main` is at **`79291d8`** (the full break-and-retest
-arc — R0/R1/R2/R2b + the code-review fixes — all pushed from the `G:` clone). The
-`D:\etc\Program\7Days\Trading_Journal` clone is on a *different machine* and was **not** updated
-this session; bring it up to date there with `git fetch origin` → `git status` →
-`git pull --ff-only origin main` before doing any work in it. If `--ff-only` refuses, that clone
-has local commits — rebase them onto `origin/main`, don't force.
+**⚠ Sync status (2026-12-14):** `origin/main` is at **`f078fef`** (session-17 chart review fixes +
+watchlist/link), and the **`D:` clone matches it** (session 17 ran there). The `G:` clone is behind —
+`git fetch origin` → `git pull --ff-only origin main` there before working. If `--ff-only` refuses, that
+clone has local commits — rebase them onto `origin/main`, don't force. The GCP VM is also on `f078fef`.
 **Repo:** https://github.com/embrizo/Trading_Journal (`main`) — the old `Break_Signal` remote is archived
 **Primary Language/Runtime:** Python 3.11+ (asyncio); Pine Script v6 (Phase 1)
 
@@ -237,6 +235,46 @@ A2/A5/A6, the rest of Phase B, and Phases C–D.
 7. **Tighten the backtest if you lean on it further** — the exit rule is a neutral proxy, and costs are still not modelled. `--rr` / `--horizon` sweeps would show how sensitive the 1D edge is; fees + funding would show whether 4H is merely break-even or actually negative net. Neither is built.
 
 ## Session log
+
+### Session 17 — 2026-12-14 (chart review fixes + watchlist/link + GCP redeploy, Claude Code desktop, D: clone)
+**In one line:** pulled session-16's `/chart` arc into the `D:` clone, fixed 5 code-review findings on it
+plus two watchlist/navigation issues, pushed, and redeployed `f078fef` live to the GCP VM.
+
+- **Pulled `fa5d7c0 → 3cc3ff2`** into the `D:` clone (the session-16 TradingView-chart arc: `chart/` ES
+  modules, ~20 drawing primitives, drawings DB v4–v6, +8.4k lines; `D:` had been ~29 commits behind).
+- **Code review of the `3cc3ff2` delta** (high effort, 8 angles). Backend migrations/handlers and all ~20
+  primitives were sound; 5 findings reported and all applied (commit **`5f677cc`**):
+  - `drawings.js`: a failed **drag-persist** now rolls back the moved anchors, not just style (tracks
+    `_savedPoints` as the committed baseline, seeded on adopt/commit) — canvas no longer silently diverges
+    from the stored row until a reload.
+  - `main.js`: a closed trade with **null `r_multiple`** (stop moved past entry, or no SL) draws neutral,
+    not as a red loss; and `state.candleByTime` is cleared on a failed load so the magnet can't snap new
+    anchors to the previous instrument's bars.
+  - `web.py`: `/api/drawings` add now validates **point count against each kind's arity** (`_KIND_POINTS`),
+    rejecting a drawing that would store but never paint.
+  - `fib.js`: `render()` builds the level rows from the already-computed `levels()` (was computing it twice/frame).
+- **Two chart UX fixes** (commit **`f078fef`**):
+  - **Watchlist row click "did nothing"** (root cause): `watchlist.js` rebuilt `#wl-body` innerHTML on every
+    poll (~5s), so a `<button>` replaced between pointerdown/up ate the click. Rows now **update in place**
+    (price / % / active); the set is rebuilt only when symbols change. Verified live: a row ref survived a
+    poll cycle and still charted.
+  - **Dashboard → `/chart` link:** new "Chart ↗" button in the dashboard header whose href tracks the current
+    symbol/tf. (The ask to add/delete symbols *on* `/chart` was dropped — both pages already share
+    `/api/watchlist`; editing stays on the dashboard, which needs `web.write_token`.)
+- **Deployed from the `D:` clone.** Installed the **Google Cloud CLI on the `D:` machine** (`~/google-cloud-sdk`,
+  signed in as `3mbr1z0@gmail.com`). Gotcha: `gcloud auth login` wrote only *legacy* creds and left
+  `credentials.db` empty (`auth list` → "No credentialed accounts"); moving aside the empty
+  `credentials.db`/`access_tokens.db` forced gcloud to re-migrate the legacy refresh token, after which
+  `print-access-token` worked. **gcloud ssh logs in as `pattapon` here** (not `g3mbr1z0`), so git ran as
+  `sudo -u g3mbr1z0`. **Windows→gcloud `--command` mangles pipes, braces, spaces and nested quotes** (the
+  `cmd.exe` wrapper in `gcloud.cmd`) — so the build was driven via an **`scp`'d `/tmp/vm_deploy.sh`** (LF
+  endings) rather than an inline `nohup` one-liner. The slow-build nohup+poll pattern from session 15 still holds.
+- **Deploy + verify:** VM `git pull` `3cc3ff2 → f078fef` → `sudo AI_ENABLED=1 docker compose up -d --build`
+  (detached). New container **`de0e7e5424a7`** (was `8c0ef6918af5`), all symbols backfilled 500 candles +
+  OKX-subscribed (SUI one transient 429 retry), web serving. Confirmed the **served** `watchlist.js` has
+  `updateRow`/`rebuild` and the **served** dashboard has `openchart`. `config.yaml`/`.env` untouched; scanner
+  probes for `/config.yaml` + `/.env` 404'd. Live at `http://35.254.147.164:8787/` + `/chart`.
+- **Not done:** no live price-alert fire exercised; the Pi path still not run; `G:` clone not yet pulled to `f078fef`.
 
 ### Session 16 — 2026-12-14 (/chart Phase A1/A3/A4 + B1, Claude Code desktop)
 **In one line:** first slice of the `CHART_UI_PLAN.md` TradingView-parity roadmap — a grouped flyout
