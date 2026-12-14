@@ -72,8 +72,11 @@ function buildMarkers(signals, trades) {
   for (const t of trades || []) {
     if (t.opened_ts) markers.push({ time: msToSec(t.opened_ts), position: 'belowBar',
       color: ACCENT, shape: 'circle', text: `#${t.id} ${t.direction}` });
+    // null R (stop moved past entry, or no initial SL) is unknown, not a loss:
+    // mark it neutral so it is not read as a red losing trade.
     if (t.closed_ts) markers.push({ time: msToSec(t.closed_ts), position: 'aboveBar',
-      color: t.r_multiple >= 0 ? UP : DN, shape: 'square', text: `#${t.id} ${fmt(t.r_multiple)}R` });
+      color: t.r_multiple == null ? ACCENT : (t.r_multiple >= 0 ? UP : DN),
+      shape: 'square', text: `#${t.id} ${fmt(t.r_multiple)}R` });
   }
   return markers.sort((a, b) => a.time - b.time);
 }
@@ -536,6 +539,9 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     if (mine !== loadGen) return;
     for (const s of [state.price, state.volume, state.volMa, state.rsi, state.rsiMa,
                      state.ema20, state.ema50, state.bbUpper, state.bbBasis, state.bbLower]) s.setData([]);
+    // Drop the previous instrument's bars too, or the magnet would snap new
+    // anchors to OHLC that belongs to no bar now on screen.
+    state.candleByTime = null;
     state.lastInd = {};
     applyMacd();                 // clears the MACD series if the pane is open
     clearLines();

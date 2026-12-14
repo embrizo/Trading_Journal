@@ -44,16 +44,18 @@ export class Fib extends DrawingPrimitive {
 
   render(scope, px) {
     const { context: c, horizontalPixelRatio: hr, verticalPixelRatio: vr } = scope;
+    // Build the rows straight from `levels` and the anchor x-range rather than
+    // calling segments() (which recomputes levels() again) — one pass per frame.
+    const x0 = Math.min(px[0].x, px[1].x);
     const x1 = Math.max(px[0].x, px[1].x);
     const levels = this.levels();
-    const segs = this.segments(px);
     c.save();
     c.fillStyle = this.color();
     c.font = `${LABEL_PX * vr}px sans-serif`;
     c.textAlign = 'right';
     c.textBaseline = 'bottom';
-    levels.forEach((l, i) => {
-      strokeSegment(scope, segs[i][0], segs[i][1], { color: this.color(), width: 1 });
+    levels.forEach((l) => {
+      strokeSegment(scope, { x: x0, y: l.y }, { x: x1, y: l.y }, { color: this.color(), width: 1 });
       c.fillText(`${l.ratio} (${fmt(l.price, priceDecimals(l.price))})`,
                  (x1 - 4) * hr, (l.y - 2) * vr);
     });

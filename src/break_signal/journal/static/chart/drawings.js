@@ -29,6 +29,11 @@ import { TrendAngle } from './primitives/trendangle.js';
 
 const API = '/api/drawings';
 
+/** Deep-equal two `{ts, price}` anchor lists — the points equivalent of the
+ *  reference check the style rollback uses. */
+const samePoints = (a, b) => !!a && !!b && a.length === b.length
+  && a.every((q, i) => q.ts === b[i].ts && q.price === b[i].price);
+
 /** kind → primitive class: the storable kinds this build draws. Later tools
  *  register their own shape here and the store itself needs no change. */
 export const KINDS = {
@@ -97,6 +102,7 @@ export class DrawingStore {
     if (!Cls) return null;
     const p = new Cls({ points: row.points, style: row.style });
     p.id = row.id;
+    p._savedPoints = p.toJSON().points;   // the table's committed anchors, for a failed-write rollback
     this.items.set(row.id, p);
     this.series.attachPrimitive(p);
     return p;
@@ -159,6 +165,7 @@ export class DrawingStore {
     }
     this.items.delete(p.draftKey);
     p.id = d.id;
+    p._savedPoints = p.toJSON().points;   // now persisted: the rollback baseline for later drags
     this.items.set(p.id, p);
     return p;
   }
@@ -194,14 +201,20 @@ export class DrawingStore {
       try {
         await postJSON(API, body);
         if (body.style) p._saved = body.style;
+        p._savedPoints = body.points;
         return p;
       } finally {
         p._pending -= 1;
         // Once the queue drains the canvas shows exactly what the table holds,
-        // whichever of the overlapping writes failed.
-        if (p._pending === 0 && p.style !== p._saved) {
-          p.style = p._saved;
-          p.requestUpdate();
+        // whichever of the overlapping writes failed — anchors as well as style.
+        if (p._pending === 0) {
+          if (p.style !== p._saved) {
+            p.style = p._saved;
+            p.requestUpdate();
+          }
+          if (p._savedPoints && !samePoints(p.points, p._savedPoints)) {
+            this.setPoints(p.id, p._savedPoints);   // setPoints re-projects and repaints
+          }
         }
       }
     };
