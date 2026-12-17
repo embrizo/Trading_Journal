@@ -158,6 +158,26 @@ def test_legend_and_overlays_are_wired():
     db.close()
 
 
+def test_live_poll_and_gmt7_axis_are_wired():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            panes = await (await c.get("/static/chart/panes.js")).text()
+            # A — the axis and crosshair are shifted to GMT+7 at display time only.
+            assert "tickMarkFormatter" in panes and "timeFormatter" in panes
+            assert "TZ_OFFSET_SEC" in panes and "7 * 3600" in panes
+            assert "volumeBar" in panes, "one-bar volume point reused by the live tick"
+            main = await (await c.get("/static/chart/main.js")).text()
+            # Option 2 — poll the lean endpoint and tick the forming bar in place.
+            assert "/api/candle/latest" in main
+            assert "scheduleLive" in main and "tickLive" in main
+            assert "state.price.update(" in main and "state.volume.update(" in main
+
+    asyncio.run(go())
+    db.close()
+
+
 def test_drawing_modules_implement_the_v5_primitive_contract():
     app, db = _app()
 

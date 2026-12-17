@@ -120,6 +120,41 @@ def test_api_chart_carries_indicators_and_params(monkeypatch):
     db.close()
 
 
+def test_api_candle_latest_is_ohlc_only(monkeypatch):
+    """The /chart live poll: the last few candles, no indicators / snapshot /
+    signals, and an unknown timeframe is a 400 like /api/chart."""
+    cfg = Config(watches=[Watch(symbol="SOL-USDT-SWAP", timeframe="1D")], web={"enabled": True})
+    db = JournalDB(":memory:")
+    tools = Tools(db, cfg)
+    candles = descending_resistance()
+
+    seen = {}
+
+    class _Rest:
+        async def fetch_candles(self, session, symbol, tf, bars):
+            seen["bars"] = bars
+            return candles
+
+    monkeypatch.setattr(WEB, "_chart_rest", lambda exchange: _Rest(), raising=True)
+    app = WEB.build_app(cfg, db, [], tools)
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            d = await (await c.get("/api/candle/latest?symbol=SOL&tf=1d")).json()
+            assert d["tf"] == "1D"                       # lower-case bar canonicalised
+            assert d["candles"] and d["candles"][0]["time"] <= d["candles"][-1]["time"]
+            assert {"time", "open", "high", "low", "close", "volume"} <= set(d["candles"][0])
+            # Lean payload: none of /api/chart's heavy blocks.
+            for k in ("indicators", "snapshot", "signals", "trades", "params"):
+                assert k not in d, k
+            assert seen["bars"] == 3                     # just the forming bar + a little context
+            r = await c.get("/api/candle/latest?symbol=SOL&tf=bogus")
+            assert r.status == 400
+
+    asyncio.run(go())
+    db.close()
+
+
 @pytest.mark.parametrize("price,expected_decimals", [
     (231.5, 2), (45.67, 3), (2.5, 4), (0.7109, 4),
     (0.064, 5), (0.006416, 6), (0.00035468, 8),

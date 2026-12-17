@@ -190,6 +190,32 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
                         "indicators": indicator_series(candles),
                         "params": _params_dict(tools.params)})
 
+    async def api_candle_latest(req):
+        """The last few candles for (symbol, tf) — the /chart live poll. Mirrors
+        api_chart's REST fetch but returns only OHLC (no indicators, snapshot,
+        signals or trades), so the page can tick the forming bar cheaply. The
+        exchange's own last element is the still-forming candle, which is what
+        makes the chart move between reloads."""
+        symbol = tools._sym(req.query.get("symbol", "SOL"))
+        tf = canon_tf(req.query.get("tf", "1D"))
+        if tf is None:
+            return respond({"symbol": symbol, "tf": req.query.get("tf", ""),
+                            "error": "unknown timeframe"}, status=400)
+        try:
+            import aiohttp
+            async with aiohttp.ClientSession() as session:
+                # Three bars covers the forming candle plus the one that just
+                # closed, so a bar rollover between polls is never missed.
+                candles = await _chart_rest(cfg.exchange).fetch_candles(session, symbol, tf, 3)
+        except Exception as e:  # noqa: BLE001
+            return respond({"symbol": symbol, "tf": tf,
+                            "error": f"{cfg.exchange.upper()} fetch failed: {e.__class__.__name__}: {e}"},
+                           status=502)
+        ohlc = [{"time": int(candles.ts[i]) // 1000, "open": float(candles.open[i]), "high": float(candles.high[i]),
+                 "low": float(candles.low[i]), "close": float(candles.close[i]), "volume": float(candles.volume[i])}
+                for i in range(len(candles))]
+        return respond({"symbol": symbol, "tf": tf, "candles": ohlc})
+
     async def api_watchlist(_req):
         """The editable live-price list: symbols, their cached prices, and alerts."""
         prices = feed.prices if feed is not None else {}
@@ -218,6 +244,7 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
     app.router.add_get("/api/trades", api_trades)
     app.router.add_get("/api/signals", api_signals)
     app.router.add_get("/api/chart", api_chart)
+    app.router.add_get("/api/candle/latest", api_candle_latest)
     app.router.add_get("/api/watchlist", api_watchlist)
     app.router.add_get("/api/drawings", api_drawings)
     # /chart's ES modules, served as-is (no build step). show_index and

@@ -8,24 +8,59 @@ const CANDLE_OPTS = {
   borderVisible: false,
 };
 
+// The axis and crosshair read UTC — candle `time` is epoch seconds (UTC) and the
+// library has no timezone option — so the clock would show GMT+0. The trader is
+// in Bangkok, so shift the *display* by +7h here. Only the labels change: candle
+// `time`, drawing anchors and the bar grid stay UTC, so nothing in the data moves.
+const TZ_OFFSET_SEC = 7 * 3600;        // GMT+7 (Asia/Bangkok)
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const p2 = (n) => String(n).padStart(2, '0');
+// Add the offset, then read the clock with getUTC* so the result is the same
+// GMT+7 wall time in every viewer's browser, whatever their own timezone is.
+const shifted = (timeSec) => new Date((timeSec + TZ_OFFSET_SEC) * 1000);
+
 /** The dashboard's dark theme plus the crosshair and time-scale the chart page wants.
  *
- * A function rather than a const because `crosshair.mode` and the dashed line
- * styles read enums off the UMD global, which only exists once the pinned
- * bundle has loaded.
+ * A function rather than a const because `crosshair.mode`, the dashed line styles
+ * and `TickMarkType` read enums off the UMD global, which only exists once the
+ * pinned bundle has loaded.
  */
 function chartOpts(LC) {
   const cross = { color: '#8b91a0', width: 1, style: LC.LineStyle.Dashed, labelBackgroundColor: '#262a33' };
+  // Axis ticks: the library asks for year / month / day / time; render each in GMT+7.
+  const tickMarkFormatter = (timeSec, tickType) => {
+    const d = shifted(timeSec);
+    switch (tickType) {
+      case LC.TickMarkType.Year:       return String(d.getUTCFullYear());
+      case LC.TickMarkType.Month:      return MONTHS[d.getUTCMonth()];
+      case LC.TickMarkType.DayOfMonth: return String(d.getUTCDate());
+      case LC.TickMarkType.Time:       return `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+      default:                         return `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}`;
+    }
+  };
+  // Crosshair label: full date + time, also GMT+7.
+  const timeFormatter = (timeSec) => {
+    const d = shifted(timeSec);
+    return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} '${String(d.getUTCFullYear()).slice(2)}`
+      + ` ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`;
+  };
   return {
     autoSize: true,
     layout: { background: { color: '#171a21' }, textColor: '#d7dae0' },
     grid: { vertLines: { color: '#262a33' }, horzLines: { color: '#262a33' } },
     crosshair: { mode: LC.CrosshairMode.Normal, vertLine: { ...cross }, horzLine: { ...cross } },
+    localization: { timeFormatter },
     // rightOffset leaves bars of empty space past the last candle, so there is
     // room to draw ahead of price (Task 7) without panning first.
-    timeScale: { timeVisible: true, rightOffset: 8, borderColor: '#262a33' },
+    timeScale: { timeVisible: true, rightOffset: 8, borderColor: '#262a33', tickMarkFormatter },
     rightPriceScale: { borderColor: '#262a33' },
   };
+}
+
+/** One volume histogram point from a candle, coloured by its direction. The live
+ *  poll updates a single bar with this, so the colour rule lives in one place. */
+export function volumeBar(c) {
+  return { time: c.time, value: c.volume, color: c.close >= c.open ? UP : DN };
 }
 
 const UP = '#2a9d8f';
@@ -107,7 +142,5 @@ export function buildChart(container) {
 
 /** Volume histogram points from candles, each bar coloured by its direction. */
 export function volumeData(candles) {
-  return (candles || []).map(c => ({
-    time: c.time, value: c.volume, color: c.close >= c.open ? UP : DN,
-  }));
+  return (candles || []).map(volumeBar);
 }

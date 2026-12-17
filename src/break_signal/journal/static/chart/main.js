@@ -3,7 +3,7 @@
 
 import { getJSON } from './api.js';
 import { priceDecimals, msToSec, fmt } from './format.js';
-import { buildChart, volumeData } from './panes.js';
+import { buildChart, volumeData, volumeBar } from './panes.js';
 import { attachLegend } from './legend.js';
 import { DrawingStore } from './drawings.js';
 import { attachToolbar } from './toolbar.js';
@@ -26,7 +26,8 @@ export const state = { chart: null, price: null, panes: null, cfg: {}, symbol: '
                        drawings: null, toolbar: null, drawTools: null, watchlist: null,
                        magnet: false, candleByTime: null, drawingsHidden: false,
                        macdSeries: null, lastInd: null,
-                       keepDrawing: false, locked: false, history: null };
+                       keepDrawing: false, locked: false, history: null,
+                       candles: null, lastCandleTime: null };
 
 const MACD_LINE = '#a78bfa';
 const MACD_SIGNAL = '#e9c46a';
@@ -486,6 +487,10 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     state.price.setData(d.candles);
     // Bar lookup for the magnet: candle time (epoch seconds) → the OHLC bar.
     state.candleByTime = new Map((d.candles || []).map(c => [c.time, c]));
+    // The full list and the newest bar's time drive the live poll: it ticks that
+    // bar in place and reloads once a newer one appears.
+    state.candles = d.candles || [];
+    state.lastCandleTime = state.candles.length ? state.candles[state.candles.length - 1].time : null;
     // Indicator arrays start later than the candles (warm-up is dropped server-side)
     // and may be absent on a short backfill: an empty series is fine, a throw is not.
     const ind = d.indicators || {};
@@ -535,6 +540,7 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     // Honour the Hide toggle across a reload: loadDrawings just re-attached this
     // instrument's drawings, so re-detach them if the viewer had them hidden.
     if (state.drawingsHidden) state.drawings.detachAll();
+    scheduleLive();   // start / reset the live-candle poll for this instrument
   } catch (e) {
     if (mine !== loadGen) return;
     for (const s of [state.price, state.volume, state.volMa, state.rsi, state.rsiMa,
@@ -543,6 +549,7 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     // anchors to OHLC that belongs to no bar now on screen.
     state.candleByTime = null;
     state.lastInd = {};
+    state.candles = []; state.lastCandleTime = null; stopLive();
     applyMacd();                 // clears the MACD series if the pane is open
     clearLines();
     $('#levels').innerHTML = '';
@@ -553,6 +560,61 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     setStatus(`chart unavailable: ${e.message}`, true);
   }
 }
+// ── Live candle poll (Option 2) ──────────────────────────────────────────────
+// Between full loads, tick the forming bar in place from /api/candle/latest (the
+// exchange's own last element is the still-forming candle). When a newer bar
+// appears, fall back to a full reload so indicators, markers and engine lines
+// take it in. Candle time stays UTC throughout; only panes.js shifts the display.
+let liveTimer = null;
+/** Poll cadence by timeframe — faster bars refresh sooner. */
+function liveSeconds(tf) {
+  const t = (tf || '').toUpperCase();
+  if (t === '1H') return 10;
+  if (t === '4H') return 15;
+  return 30;                       // 1D and anything coarser
+}
+function stopLive() { if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; } }
+function scheduleLive() {
+  stopLive();
+  liveTimer = setTimeout(tickLive, liveSeconds(state.tf) * 1000);
+}
+async function tickLive() {
+  liveTimer = null;
+  // No instrument yet, or the tab is hidden: skip the fetch, keep the loop alive.
+  if (!state.symbol || !state.tf || state.lastCandleTime == null || document.hidden) {
+    scheduleLive();
+    return;
+  }
+  const mine = loadGen;
+  try {
+    const d = await getJSON(`/api/candle/latest?symbol=${encodeURIComponent(state.symbol)}`
+      + `&tf=${encodeURIComponent(state.tf)}`);
+    if (mine !== loadGen) return;  // a symbol/tf switch or reload started meanwhile
+    const cs = d.candles || [];
+    if (!cs.length) { scheduleLive(); return; }
+    const newest = cs[cs.length - 1];
+    if (newest.time > state.lastCandleTime) {
+      // A bar has closed — reload so the indicators, markers and engine lines
+      // include it, keeping the viewer's zoom and pan.
+      await loadChart(state.symbol, state.tf, { fit: false });
+      return;                      // loadChart reschedules the loop itself
+    }
+    // Same forming bar: refresh its OHLC and volume in place. Never touch a bar
+    // older than the newest — update() only accepts a time >= the series' last.
+    for (const c of cs) {
+      if (c.time < state.lastCandleTime) continue;
+      state.price.update(c);
+      state.volume.update(volumeBar(c));
+      state.candleByTime.set(c.time, c);
+      if (state.candles.length) state.candles[state.candles.length - 1] = c;
+    }
+    state.legend.setCandles(state.candles);
+  } catch (e) {
+    // Transient exchange / network hiccup; the next tick retries.
+  }
+  scheduleLive();
+}
+
 state.loadChart = loadChart;
 
 export async function boot() {
@@ -598,6 +660,9 @@ export async function boot() {
   };
   $('#symbol').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
   $('#symbol').addEventListener('change', go);
+
+  // The live poll skips fetches while the tab is hidden; tick again on return.
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && state.lastCandleTime != null) scheduleLive(); });
 
   // Top-bar tools: fit every bar, save the chart as a PNG, toggle fullscreen.
   $('#tool-fit').addEventListener('click', () => state.chart.timeScale().fitContent());
