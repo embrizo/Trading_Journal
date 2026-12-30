@@ -177,24 +177,95 @@ async function loadDrawings(symbol, tf) {
   }
 }
 
-const SWATCHES = ['#e9c46a', '#4cc9f0', '#2a9d8f', '#e76f51', '#a78bfa', '#d7dae0'];
+const SWATCHES = [
+  '#2962ff', '#2a9d8f', '#e76f51', '#e9c46a', '#4cc9f0',
+  '#a78bfa', '#f4a261', '#f472b6', '#8b91a0', '#d7dae0',
+];
 const WIDTHS = [1, 2, 3];
+const FILL_KINDS = new Set(['rect', 'channel', 'gannbox', 'datepricerange']);
+const OPACITIES = [
+  { label: '0%', val: 0 },
+  { label: '12%', val: 0.12 },
+  { label: '25%', val: 0.25 },
+  { label: '40%', val: 0.4 },
+];
+const TOOL_STYLE_KEY = 'chart_tool_styles_v1';
 
-/** The colour / width picker: visible while a saved drawing is selected and
- *  writes are on, and it writes through `store.update(id, null, style)`. */
+function loadToolStyles() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(TOOL_STYLE_KEY) || '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch { return {}; }
+}
+
+function saveToolStyles(map) {
+  try { localStorage.setItem(TOOL_STYLE_KEY, JSON.stringify(map)); } catch { /* private mode */ }
+}
+
+const toolStyles = loadToolStyles();
+
+function toolDefaultStyle(kind) {
+  const s = toolStyles[kind];
+  if (!s || typeof s !== 'object') return {};
+  const out = {};
+  if (s.color) out.color = s.color;
+  if (Number.isFinite(s.width)) out.width = s.width;
+  if (Number.isFinite(s.fillAlpha)) out.fillAlpha = s.fillAlpha;
+  return out;
+}
+
+function setToolDefaultStyle(kind, patch) {
+  const cur = { ...(toolStyles[kind] || {}), ...patch };
+  if (patch.color === null) delete cur.color;
+  toolStyles[kind] = cur;
+  saveToolStyles(toolStyles);
+}
+
+/** The colour / width / fill-opacity picker.
+ *
+ * Shows in two modes when writes are on:
+ *  1. Selected-object mode: a saved drawing is selected → edits that drawing.
+ *  2. Tool-default mode: a storable drawing tool is active → sets that tool's
+ *     remembered default style for new drawings (stored in localStorage).
+ */
 function syncPicker() {
   const el = $('#style');
   const store = state.drawings;
-  const sel = store && store.selected;
-  const show = !!sel && sel.id != null && !store.readOnly;
+  if (!store || store.readOnly) { el.classList.remove('show'); return; }
+  const sel = store.selected && store.selected.id != null ? store.selected : null;
+  const activeTool = state.toolbar ? state.toolbar.active() : 'cursor';
+  const toolMode = !sel && activeTool && activeTool !== 'cursor' && activeTool !== 'measure';
+  const show = !!sel || toolMode;
   el.classList.toggle('show', show);
   if (!show) return;
-  const cur = sel.color().toLowerCase();
-  const w = sel.lineWidth();
-  el.innerHTML = SWATCHES.map(c =>
-    `<button class="sw${c === cur ? ' on' : ''}" data-color="${c}" style="background:${c}" title="colour"></button>`).join('')
-    + WIDTHS.map(n =>
-    `<button class="wd${n === w ? ' on' : ''}" data-width="${n}" title="width ${n}"><i style="height:${n}px"></i></button>`).join('');
+
+  const kind = sel ? sel.kind : activeTool;
+  const def = toolDefaultStyle(kind);
+  const rawColor = sel ? (sel.style.color || null) : (def.color || null);
+  const curColor = (sel ? sel.color() : (def.color || (kind === 'datepricerange' ? '#2962ff' : '#a78bfa'))).toLowerCase();
+  const curWidth = sel ? sel.lineWidth() : (def.width || 2);
+  const isCustomColor = !!rawColor && !SWATCHES.includes(rawColor.toLowerCase());
+  const isAutoRange = kind === 'datepricerange' && !rawColor;
+
+  const parts = [];
+  parts.push(`<span class="st-lbl">${esc(sel ? kind : `${kind} default`)}</span>`);
+  if (kind === 'datepricerange') {
+    parts.push(`<button class="auto-btn${isAutoRange ? ' on' : ''}" data-auto-color="1" title="Auto colour (blue up / red down)">Auto</button>`);
+  }
+  parts.push(SWATCHES.map(c =>
+    `<button class="sw${rawColor && c === rawColor.toLowerCase() ? ' on' : (!rawColor && kind !== 'datepricerange' && c === curColor ? ' on' : '')}" data-color="${c}" style="background:${c}" title="${c}"></button>`).join(''));
+  parts.push(`<label class="sw-custom${isCustomColor ? ' on' : ''}" title="Custom colour"${isCustomColor ? ` style="background:${esc(rawColor)}"` : ''}><input type="color" id="style-color" value="${esc(curColor)}"></label>`);
+  parts.push('<span class="st-sep"></span>');
+  parts.push(WIDTHS.map(n =>
+    `<button class="wd${n === curWidth ? ' on' : ''}" data-width="${n}" title="width ${n}"><i style="height:${n}px"></i></button>`).join(''));
+  if (FILL_KINDS.has(kind)) {
+    const defAlpha = kind === 'gannbox' ? 0.06 : (kind === 'channel' ? 0.10 : (kind === 'datepricerange' ? 0.16 : 0.12));
+    const curAlpha = sel ? sel.fillAlpha(defAlpha) : (Number.isFinite(def.fillAlpha) ? def.fillAlpha : defAlpha);
+    parts.push('<span class="st-sep"></span>');
+    parts.push(OPACITIES.map(o =>
+      `<button class="op${Math.abs(o.val - curAlpha) < 0.03 ? ' on' : ''}" data-alpha="${o.val}" title="fill opacity ${o.label}">${o.label}</button>`).join(''));
+  }
+  el.innerHTML = parts.join('');
 }
 
 /** Enable the undo / redo buttons only when there is something to replay. */
@@ -208,23 +279,60 @@ function syncHist() {
 }
 
 function attachStylePicker() {
-  $('#style').addEventListener('click', async (e) => {
-    const b = e.target.closest('button');
+  const el = $('#style');
+  let liveBefore = null;
+
+  async function applyStylePatch(patch) {
     const sel = state.drawings.selected;
-    if (!b || !sel || sel.id == null) return;
-    const before = { ...sel.style };
-    const style = b.dataset.color ? { color: b.dataset.color } : { width: Number(b.dataset.width) };
-    try {
-      await state.drawings.update(sel.id, null, style);
-      if (state.history) {
-        state.history.record({ type: 'update', id: sel.id,
-                               before: { style: before }, after: { style: { ...sel.style } } });
-        syncHist();
+    if (sel && sel.id != null) {
+      const before = liveBefore || { ...sel.style };
+      liveBefore = null;
+      try {
+        await state.drawings.update(sel.id, null, patch);
+        if (state.history) {
+          state.history.record({ type: 'update', id: sel.id,
+                                 before: { style: before }, after: { style: { ...sel.style } } });
+          syncHist();
+        }
+      } catch (err) {
+        setStatus(`style not saved: ${err.message}`, true);
       }
-    } catch (err) {
-      setStatus(`style not saved: ${err.message}`, true);
+      syncPicker();
+      return;
     }
-    syncPicker();
+    const activeTool = state.toolbar ? state.toolbar.active() : 'cursor';
+    if (activeTool && activeTool !== 'cursor' && activeTool !== 'measure') {
+      setToolDefaultStyle(activeTool, patch);
+      syncPicker();
+    }
+  }
+
+  el.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.autoColor) { applyStylePatch({ color: null }); return; }
+    if (b.dataset.color) { applyStylePatch({ color: b.dataset.color }); return; }
+    if (b.dataset.width) { applyStylePatch({ width: Number(b.dataset.width) }); return; }
+    if (b.dataset.alpha != null) { applyStylePatch({ fillAlpha: Number(b.dataset.alpha) }); return; }
+  });
+
+  // Live preview while dragging the native colour wheel (no POST per frame)
+  el.addEventListener('input', (e) => {
+    const inp = e.target.closest('input[type="color"]');
+    if (!inp) return;
+    const sel = state.drawings.selected;
+    if (sel && sel.id != null) {
+      if (!liveBefore) liveBefore = { ...sel.style };
+      sel.style = { ...sel.style, color: inp.value };
+      sel.requestUpdate();
+    }
+  });
+
+  // Commit the chosen custom colour once the picker closes / settles
+  el.addEventListener('change', (e) => {
+    const inp = e.target.closest('input[type="color"]');
+    if (!inp) return;
+    applyStylePatch({ color: inp.value });
   });
 }
 
@@ -327,18 +435,19 @@ function attachDrawTools(el) {
       const rule = tool === 'measure';
       const need = rule ? Measure.POINTS : store.anchors(tool);
       if (!need) return;
-      let style;
+      let style = toolDefaultStyle(tool);
       if (tool === 'text') {
         const text = TextNote.ask();
         if (!text) return;                 // cancelled: the tool stays armed
-        style = { text };
+        style = { ...style, text };
       }
+      if (!Object.keys(style).length) style = undefined;
       // Every anchor starts stacked on the press; the pointer then carries the
       // ones it has not fixed yet.
       const pts = Array.from({ length: need }, () => ({ ...pt }));
       let prim;
       if (rule) {
-        prim = new Measure({ points: pts });
+        prim = new Measure({ points: pts, getCandles: () => state.candles });
         state.price.attachPrimitive(prim);
       } else {
         prim = store.draft(tool, pts, style);
@@ -452,8 +561,10 @@ function attachDrawTools(el) {
     dropRuler();
     cancelDraft();
     tool = next || 'cursor';
+    if (tool !== 'cursor') store.select(null);
     el.style.cursor = tool === 'cursor' ? '' : 'crosshair';
     setInteractive(tool === 'cursor');
+    syncPicker();
   }
 
   return { setTool, dropRuler };
@@ -639,7 +750,8 @@ export async function boot() {
     setStatus(`config unavailable: ${e.message}`, true);
   }
   const canWrite = !!state.cfg.writes;
-  state.drawings = new DrawingStore({ chart: state.chart, series: state.price, readOnly: !canWrite });
+  state.drawings = new DrawingStore({ chart: state.chart, series: state.price,
+                                      readOnly: !canWrite, getCandles: () => state.candles });
   state.history = new History(state.drawings);
   state.drawTools = attachDrawTools($('#chart'));
   state.toolbar = attachToolbar($('#rail'),

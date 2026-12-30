@@ -32,7 +32,7 @@ export class GannBox extends DrawingPrimitive {
     const y0 = Math.min(a.y, b.y);
     const y1 = Math.max(a.y, b.y);
     ctx.save();
-    ctx.globalAlpha = FILL_ALPHA;
+    ctx.globalAlpha = this.fillAlpha(FILL_ALPHA);
     ctx.fillStyle = this.color();
     ctx.fillRect(x0 * hr, y0 * vr, (x1 - x0) * hr, (y1 - y0) * vr);
     ctx.restore();

@@ -35,7 +35,7 @@ export class Channel extends DrawingPrimitive {
     const { context: ctx, horizontalPixelRatio: hr, verticalPixelRatio: vr } = scope;
     // The parallelogram A → B → C2 → C, washed under the two rails.
     ctx.save();
-    ctx.globalAlpha = FILL_ALPHA;
+    ctx.globalAlpha = this.fillAlpha(FILL_ALPHA);
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.moveTo(a.x * hr, a.y * vr);

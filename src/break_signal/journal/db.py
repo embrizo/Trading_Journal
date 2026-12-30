@@ -28,7 +28,7 @@ from .models import (
     TradeEvent,
 )
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -171,7 +171,7 @@ CREATE TABLE IF NOT EXISTS drawings (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     symbol     TEXT NOT NULL,
     tf         TEXT NOT NULL,
-    kind       TEXT NOT NULL CHECK (kind IN ('trendline','hline','ray','rect','fib','text','vline','arrow','channel','fibext','fibtime','pitchfork','gannfan','gannbox','extended','hray','crossline','infoline','trendangle')),
+    kind       TEXT NOT NULL CHECK (kind IN ('trendline','hline','ray','rect','fib','text','vline','arrow','channel','fibext','fibtime','pitchfork','gannfan','gannbox','extended','hray','crossline','infoline','trendangle','datepricerange')),
     points     TEXT NOT NULL,
     style      TEXT,
     created_ts INTEGER NOT NULL,
@@ -324,6 +324,37 @@ def _migrate_v6(conn: sqlite3.Connection) -> None:
     )
 
 
+_DRAWING_KINDS_V7 = _DRAWING_KINDS_V6 + ",'datepricerange'"
+
+
+def _migrate_v7(conn: sqlite3.Connection) -> None:
+    """v6 → v7: allow 'datepricerange' (persistent TradingView-style percentage
+    / date & price range measurement tool). Same table-rebuild as v4–v6.
+    A fresh DB already has the new shape (the schema lists 'datepricerange')."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='drawings'").fetchone()
+    if row and "datepricerange" in (row[0] or ""):
+        return
+    conn.executescript(
+        f"""
+        ALTER TABLE drawings RENAME TO drawings_v6;
+        CREATE TABLE drawings (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol     TEXT NOT NULL,
+            tf         TEXT NOT NULL,
+            kind       TEXT NOT NULL CHECK (kind IN ({_DRAWING_KINDS_V7})),
+            points     TEXT NOT NULL,
+            style      TEXT,
+            created_ts INTEGER NOT NULL,
+            updated_ts INTEGER NOT NULL
+        );
+        INSERT INTO drawings SELECT * FROM drawings_v6;
+        DROP TABLE drawings_v6;
+        CREATE INDEX IF NOT EXISTS idx_drawings_sym ON drawings(symbol, tf);
+        """
+    )
+
+
 def _loads(raw: Any) -> dict:
     try:
         d = json.loads(raw or "{}")
@@ -339,6 +370,7 @@ _MIGRATIONS: list[tuple[int, Any]] = [
     (4, _migrate_v4),
     (5, _migrate_v5),
     (6, _migrate_v6),
+    (7, _migrate_v7),
 ]
 
 # Bilingual word bank. Users extend freely; names are unique case-insensitively.

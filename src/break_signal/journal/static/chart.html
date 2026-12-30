@@ -125,18 +125,33 @@
     #levels { right:66px }
   }
 
-  /* colour / width picker, shown while a drawing is selected and writes are on */
+  /* colour / width / opacity picker, shown for active drawing tool or selected drawing */
   #style { position:absolute; left:56px; bottom:12px; z-index:3; display:none; align-items:center;
-           gap:6px; padding:5px 8px; background:var(--panel); border:1px solid var(--line);
-           border-radius:8px }
+           gap:6px; padding:5px 9px; background:var(--panel); border:1px solid var(--line);
+           border-radius:8px; box-shadow:0 6px 20px rgba(0,0,0,.35); flex-wrap:wrap }
   #style.show { display:flex }
+  #style .st-lbl { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.04em;
+                   margin-right:2px; user-select:none }
+  #style .st-sep { width:1px; height:16px; background:var(--line); margin:0 2px }
   #style .sw { width:18px; height:18px; border-radius:50%; border:2px solid transparent; padding:0;
-               cursor:pointer }
-  #style .sw.on { border-color:var(--fg) }
+               cursor:pointer; flex:none }
+  #style .sw.on { border-color:var(--fg); transform:scale(1.1) }
+  #style .sw-custom { position:relative; width:20px; height:20px; border-radius:50%; overflow:hidden;
+                      border:2px solid var(--line); cursor:pointer; display:inline-flex;
+                      align-items:center; justify-content:center; flex:none;
+                      background:conic-gradient(#e76f51,#e9c46a,#2a9d8f,#4cc9f0,#2962ff,#a78bfa,#f472b6,#e76f51) }
+  #style .sw-custom.on { border-color:var(--fg) }
+  #style .sw-custom input[type="color"] { position:absolute; inset:-4px; width:28px; height:28px;
+                                          opacity:0; cursor:pointer; border:0; padding:0 }
   #style .wd { display:grid; place-items:center; width:26px; height:22px; padding:0; cursor:pointer;
                background:transparent; color:var(--muted); border:1px solid var(--line); border-radius:5px }
   #style .wd.on { color:var(--accent); border-color:var(--accent) }
   #style .wd i { display:block; width:14px; background:currentColor; border-radius:1px }
+  #style .op, #style .auto-btn { height:22px; padding:0 6px; font-size:11px; cursor:pointer;
+                                 background:transparent; color:var(--muted);
+                                 border:1px solid var(--line); border-radius:5px; font-family:inherit }
+  #style .op:hover, #style .auto-btn:hover { color:var(--fg); border-color:var(--muted) }
+  #style .op.on, #style .auto-btn.on { color:var(--accent); border-color:var(--accent) }
 
   /* OHLC legend + indicator badge, floating over the top-left of the price pane */
   #legend { position:absolute; left:56px; top:50px; z-index:3; pointer-events:none;
@@ -390,13 +405,30 @@
       <path d="M5 6 L19 6 M12 6 L12 19"/>
     </svg>
   </button>
-  <button data-tool="measure" title="Measure — click two points; the readout goes on the next click">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <rect x="3" y="8" width="18" height="8"/>
-      <path d="M7 8 L7 12 M11 8 L11 11 M15 8 L15 12 M19 8 L19 11"/>
-    </svg>
-  </button>
+
+  <!-- Measure & Range: persistent Date & Price Range + quick transient Measure ruler. -->
+  <div class="rgroup" data-group="range">
+    <button class="rgbtn" data-group-btn title="Measure &amp; Range">
+      <span class="rgicon"></span><span class="rgcaret"></span>
+    </button>
+    <div class="rflyout">
+      <button data-tool="datepricerange" title="Date &amp; Price Range — persistent Δ / % / bars / Vol box">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="4" width="16" height="16" rx="1.5"/>
+          <path d="M12 6 V18 M12 6 L9.5 8.5 M12 6 L14.5 8.5"/>
+          <path d="M6 12 H18 M18 12 L15.5 9.5 M18 12 L15.5 14.5"/>
+        </svg><span>Date &amp; price range</span>
+      </button>
+      <button data-tool="measure" title="Measure — quick ruler (disappears on next click)">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="8" width="18" height="8"/>
+          <path d="M7 8 L7 12 M11 8 L11 11 M15 8 L15 12 M19 8 L19 11"/>
+        </svg><span>Measure (quick)</span>
+      </button>
+    </div>
+  </div>
 </div>
 <div id="chart"><div id="levels"></div></div>
 <aside id="watchlist">

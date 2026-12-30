@@ -26,6 +26,7 @@ import { HRay } from './primitives/hray.js';
 import { CrossLine } from './primitives/crossline.js';
 import { InfoLine } from './primitives/infoline.js';
 import { TrendAngle } from './primitives/trendangle.js';
+import { DatePriceRange } from './primitives/datepricerange.js';
 
 const API = '/api/drawings';
 
@@ -41,12 +42,14 @@ export const KINDS = {
   rect: Rect, channel: Channel, fib: Fib, text: TextNote,
   fibext: FibExt, fibtime: FibTime, pitchfork: Pitchfork, gannfan: GannFan, gannbox: GannBox,
   extended: Extended, hray: HRay, crossline: CrossLine, infoline: InfoLine, trendangle: TrendAngle,
+  datepricerange: DatePriceRange,
 };
 
 export class DrawingStore {
-  constructor({ chart, series, readOnly = false }) {
+  constructor({ chart, series, readOnly = false, getCandles = null }) {
     this.chart = chart;
     this.series = series;
+    this.getCandles = getCandles;
     this.items = new Map();     // row id, or a draft key until saved → primitive
     this.selected = null;
     // Writes are off (no web.write_token): add/update/remove become no-ops that
@@ -100,7 +103,7 @@ export class DrawingStore {
   _adopt(row) {
     const Cls = KINDS[row.kind];
     if (!Cls) return null;
-    const p = new Cls({ points: row.points, style: row.style });
+    const p = new Cls({ points: row.points, style: row.style, getCandles: this.getCandles });
     p.id = row.id;
     p._savedPoints = p.toJSON().points;   // the table's committed anchors, for a failed-write rollback
     this.items.set(row.id, p);
@@ -121,7 +124,7 @@ export class DrawingStore {
   draft(kind, points, style) {
     const Cls = KINDS[kind];
     if (!Cls) throw new Error(`unknown drawing kind: ${kind}`);
-    const p = new Cls({ points, style });
+    const p = new Cls({ points, style, getCandles: this.getCandles });
     this._drafts += 1;
     p.draftKey = `draft-${this._drafts}`;
     this.items.set(p.draftKey, p);

@@ -465,7 +465,7 @@ _KIND_POINTS = {
     "trendline": 2, "hline": 1, "ray": 2, "rect": 2, "fib": 2, "text": 1,
     "vline": 1, "arrow": 2, "channel": 3, "fibext": 3, "fibtime": 2,
     "pitchfork": 3, "gannfan": 2, "gannbox": 2, "extended": 2, "hray": 1,
-    "crossline": 1, "infoline": 2, "trendangle": 2,
+    "crossline": 1, "infoline": 2, "trendangle": 2, "datepricerange": 2,
 }
 DRAWING_KINDS = tuple(_KIND_POINTS)
 

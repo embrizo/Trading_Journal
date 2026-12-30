@@ -423,3 +423,29 @@ def test_keyboard_shortcuts_documented_on_the_page():
 
     asyncio.run(go())
     db.close()
+
+
+def test_datepricerange_and_per_tool_color_picker_wired():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            body = await (await c.get("/chart")).text()
+            assert 'data-tool="datepricerange"' in body
+            assert 'data-tool="measure"' in body
+            r = await c.get("/static/chart/primitives/datepricerange.js")
+            assert r.status == 200
+            assert "no-cache" in r.headers.get("Cache-Control", "")
+            assert "extends DrawingPrimitive" in await r.text()
+            store = await (await c.get("/static/chart/drawings.js")).text()
+            assert "datepricerange: DatePriceRange" in store
+            fmt = await (await c.get("/static/chart/format.js")).text()
+            assert "export function formatDuration" in fmt
+            assert "export function formatVolume" in fmt
+            main = await (await c.get("/static/chart/main.js")).text()
+            assert 'type="color"' in main
+            assert "chart_tool_styles_v1" in main
+            assert "fillAlpha" in main
+
+    asyncio.run(go())
+    db.close()

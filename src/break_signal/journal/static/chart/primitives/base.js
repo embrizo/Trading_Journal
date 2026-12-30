@@ -269,6 +269,11 @@ export class DrawingPrimitive {
 
   lineWidth() { return Number(this.style.width) || 2; }
 
+  fillAlpha(defaultAlpha = 0.12) {
+    const a = Number(this.style.fillAlpha);
+    return Number.isFinite(a) && a >= 0 && a <= 1 ? a : defaultAlpha;
+  }
+
   /** Pixel segments the body can be grabbed by. Default: the anchor chain. */
   segments(px) {
     const out = [];

@@ -27,7 +27,7 @@ export class Rect extends DrawingPrimitive {
     const w = Math.abs(b.x - a.x) * hr;
     const h = Math.abs(b.y - a.y) * vr;
     c.save();
-    c.globalAlpha = FILL_ALPHA;
+    c.globalAlpha = this.fillAlpha(FILL_ALPHA);
     c.fillStyle = this.color();
     c.fillRect(x, y, w, h);
     c.restore();

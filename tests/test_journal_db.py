@@ -294,3 +294,40 @@ def test_outcome_check_constraint(db):
     t = db.add_trade("SOL-USDT-SWAP", "LONG")
     with pytest.raises(sqlite3.IntegrityError):
         db.conn.execute("UPDATE trades SET outcome='MAYBE' WHERE id=?", (t.id,))
+
+
+def test_datepricerange_migration_v6_to_v7(tmp_path):
+    """A v6 database (without 'datepricerange' in the CHECK) upgrades cleanly to v7."""
+    from break_signal.journal.db import _DRAWING_KINDS_V6, JournalDB, SCHEMA_VERSION
+
+    path = tmp_path / "v6.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(f"""
+        CREATE TABLE schema_version (version INTEGER NOT NULL, applied_ts INTEGER NOT NULL);
+        INSERT INTO schema_version VALUES (6, 1000);
+        CREATE TABLE drawings (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol     TEXT NOT NULL,
+            tf         TEXT NOT NULL,
+            kind       TEXT NOT NULL CHECK (kind IN ({_DRAWING_KINDS_V6})),
+            points     TEXT NOT NULL,
+            style      TEXT,
+            created_ts INTEGER NOT NULL,
+            updated_ts INTEGER NOT NULL
+        );
+        INSERT INTO drawings (symbol, tf, kind, points, style, created_ts, updated_ts)
+        VALUES ('SOL-USDT-SWAP', '1D', 'rect', '[{{"ts":1,"price":10}},{{"ts":2,"price":20}}]', '{{"color":"#e9c46a"}}', 100, 100);
+    """)
+    conn.commit()
+    conn.close()
+
+    jdb = JournalDB(path)
+    assert jdb.conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == SCHEMA_VERSION
+    did = jdb.drawing_add("SOL-USDT-SWAP", "1D", "datepricerange",
+                          [{"ts": 1000, "price": 100.0}, {"ts": 2000, "price": 131.74}],
+                          {"color": "#2962ff", "fillAlpha": 0.25})
+    rows = jdb.drawings_for("SOL-USDT-SWAP", "1D")
+    assert len(rows) == 2
+    assert {r["kind"] for r in rows} == {"rect", "datepricerange"}
+    assert any(r["id"] == did and r["style"]["fillAlpha"] == 0.25 for r in rows)
+    jdb.close()

@@ -215,3 +215,40 @@ def test_timeframe_is_stored_canonical_so_one_spelling_cannot_split_the_key():
 
     asyncio.run(go())
     db.close()
+
+
+def test_datepricerange_and_custom_style_roundtrip():
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            # 2 points + custom color / width / fillAlpha
+            r = await c.post("/api/drawings", json={
+                "action": "add", "symbol": "SOL-USDT-SWAP", "tf": "1D",
+                "kind": "datepricerange", "points": PTS,
+                "style": {"color": "#2962ff", "width": 2, "fillAlpha": 0.25},
+            }, headers={"X-Journal-Token": TOKEN})
+            assert r.status == 200, await r.text()
+            data = await r.json()
+            did = data["id"]
+            row = data["drawings"][0]
+            assert row["kind"] == "datepricerange"
+            assert row["style"] == {"color": "#2962ff", "width": 2, "fillAlpha": 0.25}
+
+            # wrong arity (1 point) must be rejected
+            bad = await c.post("/api/drawings", json={
+                "action": "add", "symbol": "SOL-USDT-SWAP", "tf": "1D",
+                "kind": "datepricerange", "points": [PTS[0]],
+            }, headers={"X-Journal-Token": TOKEN})
+            assert bad.status == 400
+
+            # updating style on rect or datepricerange persists
+            u = await c.post("/api/drawings", json={
+                "action": "update", "id": did,
+                "style": {"color": "#f472b6", "width": 3, "fillAlpha": 0.4},
+            }, headers={"X-Journal-Token": TOKEN})
+            assert u.status == 200
+            assert (await u.json())["drawings"][0]["style"]["color"] == "#f472b6"
+
+    asyncio.run(go())
+    db.close()

@@ -36,3 +36,25 @@ export function pctChange(a, b) {
   if (!Number.isFinite(a) || !Number.isFinite(b) || a === 0) return null;
   return (b / a - 1) * 100;
 }
+
+/** Compact elapsed duration from milliseconds: e.g. `5d`, `2d 4h`, `6h`, `45m`. */
+export function formatDuration(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const totalMin = Math.round(ms / 60000);
+  if (totalMin < 1) return '<1m';
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+  return `${mins}m`;
+}
+
+/** Compact volume readout: e.g. `200.8M`, `14.2K`, `1.25B`. */
+export function formatVolume(v) {
+  if (!Number.isFinite(v) || v < 0) return '0';
+  if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
+  return v >= 100 ? Math.round(v).toString() : v.toFixed(2);
+}
