@@ -76,6 +76,7 @@ export function attachWatchlist({ el, onPick, onAlerts, canWrite = false, getExc
   let timer = null;
   let rowEls = new Map();
   let rendered = [];
+  let dragSym = null;
   const flags = loadFlags();
 
   if (addBtn && !canWrite) addBtn.style.display = 'none';
@@ -87,7 +88,8 @@ export function attachWatchlist({ el, onPick, onAlerts, canWrite = false, getExc
     const coin = baseCoin(sym);
     const flagged = flags.has(sym);
     const rm = canWrite ? `<span class="wl-rm" data-wl-rm="${esc(sym)}" title="Remove">✕</span>` : '';
-    return `<div class="wl-row${sym === active ? ' on' : ''}${canWrite ? ' has-rm' : ''}" data-wl="${esc(sym)}" role="button" tabindex="0" title="${esc(sym)}">
+    const dragAttr = canWrite ? ' draggable="true"' : '';
+    return `<div class="wl-row${sym === active ? ' on' : ''}${canWrite ? ' has-rm' : ''}"${dragAttr} data-wl="${esc(sym)}" role="button" tabindex="0" title="${esc(sym)}">
       <span class="wl-flag${flagged ? ' on' : ''}" data-wl-flag="${esc(sym)}" title="Flag"></span>
       <span class="wl-av" style="background:${avatarColor(coin)}">${esc(coin.slice(0, 2))}</span>
       <span class="wl-sym">${esc(tvSym(sym))}</span>
@@ -180,7 +182,7 @@ export function attachWatchlist({ el, onPick, onAlerts, canWrite = false, getExc
       lastUpdated = d.updated || null;
       if (updated) updated.textContent = lastUpdated ? gmt7Clock(lastUpdated) : '';
       if (onAlerts && Array.isArray(d.alerts)) onAlerts(d.alerts);
-      paint();
+      if (!dragSym) paint();
     } catch {
       // keep last rows and retry
     } finally {
@@ -254,6 +256,82 @@ export function attachWatchlist({ el, onPick, onAlerts, canWrite = false, getExc
     const row = e.target.closest('[data-wl]');
     if (row && onPick) { e.preventDefault(); onPick(row.dataset.wl); }
   });
+
+  // ── Drag-and-drop reorder ─────────────────────────────────────────────────
+  function clearDropHints() {
+    for (const r of body.querySelectorAll('.wl-row')) {
+      r.classList.remove('dragging', 'drop-above', 'drop-below');
+    }
+  }
+
+  if (canWrite) {
+    body.addEventListener('dragstart', (e) => {
+      const row = e.target.closest('.wl-row');
+      if (!row) return;
+      dragSym = row.dataset.wl;
+      row.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', dragSym);
+      }
+    });
+
+    body.addEventListener('dragover', (e) => {
+      if (!dragSym) return;
+      const row = e.target.closest('.wl-row');
+      if (!row || row.dataset.wl === dragSym) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      const rect = row.getBoundingClientRect();
+      const above = e.clientY < rect.top + rect.height / 2;
+      for (const r of body.querySelectorAll('.wl-row')) {
+        if (r !== row) r.classList.remove('drop-above', 'drop-below');
+      }
+      row.classList.toggle('drop-above', above);
+      row.classList.toggle('drop-below', !above);
+    });
+
+    body.addEventListener('dragleave', (e) => {
+      const row = e.target.closest('.wl-row');
+      if (row && !row.contains(e.relatedTarget)) {
+        row.classList.remove('drop-above', 'drop-below');
+      }
+    });
+
+    body.addEventListener('drop', async (e) => {
+      if (!dragSym) return;
+      e.preventDefault();
+      const row = e.target.closest('.wl-row');
+      const src = dragSym;
+      dragSym = null;
+      if (!row || row.dataset.wl === src) { clearDropHints(); return; }
+      const target = row.dataset.wl;
+      const above = row.classList.contains('drop-above');
+      clearDropHints();
+
+      const next = symbols.filter(s => s !== src);
+      let idx = next.indexOf(target);
+      if (idx < 0) return;
+      if (!above) idx += 1;
+      next.splice(idx, 0, src);
+      if (sameList(next, symbols)) return;
+
+      symbols = next;
+      rebuild();
+      try {
+        const d = await postJSON('/api/watchlist', { action: 'reorder', symbols: next });
+        if (d && Array.isArray(d.symbols)) { symbols = d.symbols; paint(); }
+      } catch (err) {
+        if (setStatus) setStatus(`watchlist reorder failed: ${err.message}`, true);
+        refresh();
+      }
+    });
+
+    body.addEventListener('dragend', () => {
+      dragSym = null;
+      clearDropHints();
+    });
+  }
 
   function setActive(sym) {
     if (sym === active) return;

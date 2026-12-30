@@ -544,6 +544,27 @@ class JournalDB:
         return [r[0] for r in self.conn.execute(
             "SELECT symbol FROM watchlist ORDER BY added_ts")]
 
+    def watchlist_reorder(self, symbols: list[str]) -> list[str]:
+        """Persist a custom display order for existing watchlist symbols.
+
+        Re-stamps ``added_ts`` monotonically in the requested order (any symbol
+        already in the table but omitted from ``symbols`` stays at the end in
+        its prior relative order), so ``watchlist_all()`` returns the new order
+        with zero schema migration.
+        """
+        existing = self.watchlist_all()
+        if not existing:
+            return []
+        known = set(existing)
+        ordered = [s for s in symbols if s in known]
+        seen = set(ordered)
+        ordered.extend(s for s in existing if s not in seen)
+        base = now_ms() - len(ordered)
+        for i, sym in enumerate(ordered):
+            self.conn.execute("UPDATE watchlist SET added_ts=? WHERE symbol=?", (base + i, sym))
+        self.conn.commit()
+        return ordered
+
     # ── one-shot price alerts ───────────────────────────────────────────
     def alert_add(self, symbol: str, op: str, price: float, note: str | None = None) -> int:
         if op not in (">=", "<="):

@@ -562,6 +562,31 @@ def test_tradingview_watchlist_and_7am_gmt7_change():
             wl = await (await c.get("/static/chart/watchlist.js")).text()
             assert "Since 07:00 GMT+7" in wl
             assert "wl-flag" in wl
+            assert 'draggable="true"' in wl
+            assert "action: 'reorder'" in wl
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_watchlist_reorder_persists_order():
+    cfg = Config(watches=[Watch(symbol="SOL-USDT-SWAP", timeframe="1D")],
+                 web={"enabled": True, "write_token": "tok"})
+    db = JournalDB(":memory:")
+    app = WEB.build_app(cfg, db, [], Tools(db, cfg))
+    for s in ("BTC-USDT-SWAP", "ETH-USDT-SWAP", "SOL-USDT-SWAP"):
+        db.watchlist_add(s)
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            r = await c.post("/api/watchlist", json={
+                "action": "reorder",
+                "symbols": ["SOL-USDT-SWAP", "BTC-USDT-SWAP", "ETH-USDT-SWAP"],
+            }, headers={"X-Journal-Token": "tok"})
+            assert r.status == 200, await r.text()
+            assert (await r.json())["symbols"] == ["SOL-USDT-SWAP", "BTC-USDT-SWAP", "ETH-USDT-SWAP"]
+            wl = await (await c.get("/api/watchlist")).json()
+            assert wl["symbols"] == ["SOL-USDT-SWAP", "BTC-USDT-SWAP", "ETH-USDT-SWAP"]
 
     asyncio.run(go())
     db.close()

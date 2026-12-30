@@ -397,7 +397,7 @@ def _bad_token(req, token: str) -> bool:
 
 
 def _make_watchlist_handler(cfg: "Config", db: JournalDB, respond):
-    """POST /api/watchlist {"action": "add"|"remove", "symbol": "..."} (token)."""
+    """POST /api/watchlist {"action": "add"|"remove"|"reorder", ...} (token)."""
     token = cfg.web.write_token
 
     async def handler(req):
@@ -408,6 +408,14 @@ def _make_watchlist_handler(cfg: "Config", db: JournalDB, respond):
         except json.JSONDecodeError:
             return respond({"error": "body must be JSON"}, status=400)
         action = str(body.get("action", "")).lower()
+        if action == "reorder":
+            syms = body.get("symbols")
+            if not isinstance(syms, list) or not all(isinstance(s, str) for s in syms):
+                return respond({"error": "symbols must be a list of strings"}, status=400)
+            cleaned = [s.strip().upper() for s in syms if s.strip()]
+            ordered = db.watchlist_reorder(cleaned)
+            log.info("web: watchlist reorder (%d symbols)", len(ordered))
+            return respond({"ok": True, "symbols": ordered})
         symbol = str(body.get("symbol", "")).strip().upper()
         if not symbol:
             return respond({"error": "symbol required"}, status=400)
@@ -416,7 +424,7 @@ def _make_watchlist_handler(cfg: "Config", db: JournalDB, respond):
         elif action == "remove":
             db.watchlist_remove(symbol)
         else:
-            return respond({"error": "action must be add|remove"}, status=400)
+            return respond({"error": "action must be add|remove|reorder"}, status=400)
         log.info("web: watchlist %s %s", action, symbol)
         return respond({"ok": True, "symbols": db.watchlist_all()})
 
