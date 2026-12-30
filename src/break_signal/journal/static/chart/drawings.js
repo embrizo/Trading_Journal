@@ -40,6 +40,18 @@ import { PriceLabel } from './primitives/pricelabel.js';
 import { ArrowUp } from './primitives/arrowup.js';
 import { ArrowDown } from './primitives/arrowdown.js';
 import { Sticker } from './primitives/sticker.js';
+import { FibChannel } from './primitives/fibchannel.js';
+import { XABCD } from './primitives/xabcd.js';
+import { ABCD } from './primitives/abcd.js';
+import { HeadShoulders } from './primitives/headshoulders.js';
+import { Elliott } from './primitives/elliott.js';
+import { CycleLines } from './primitives/cyclelines.js';
+import { DateRange } from './primitives/daterange.js';
+import { Forecast } from './primitives/forecast.js';
+import { Circle } from './primitives/circle.js';
+import { Arc } from './primitives/arc.js';
+import { RotatedRect } from './primitives/rotatedrect.js';
+import { Flag } from './primitives/flag.js';
 
 const API = '/api/drawings';
 
@@ -58,6 +70,9 @@ export const KINDS = {
   datepricerange: DatePriceRange, longpos: LongPosition, shortpos: ShortPosition, pricerange: PriceRange,
   ellipse: Ellipse, triangle: Triangle, brush: Brush, highlighter: Highlighter, path: Path,
   callout: Callout, pricelabel: PriceLabel, arrowup: ArrowUp, arrowdown: ArrowDown, sticker: Sticker,
+  fibchannel: FibChannel, xabcd: XABCD, abcd: ABCD, headshoulders: HeadShoulders,
+  elliott: Elliott, cyclelines: CycleLines, daterange: DateRange, forecast: Forecast,
+  circle: Circle, arc: Arc, rotatedrect: RotatedRect, flag: Flag,
 };
 
 export class DrawingStore {
@@ -93,16 +108,17 @@ export class DrawingStore {
     this.selected = null;
   }
 
-  /** Replace what is on the chart with the stored drawings for (symbol, tf).
-   *  `symbol` must be the canonical one /api/chart resolved, since that is what
-   *  the table is keyed by. */
+  /** Replace what is on the chart with all stored drawings for `symbol` across
+   *  every timeframe (TradingView behaviour: drawings follow the instrument, not
+   *  a single bar size). `tf` is still kept on the store so new drawings record
+   *  which timeframe they were created on. */
   async load(symbol, tf) {
     const mine = ++this._gen;
     this.detachAll();
     this.symbol = symbol || '';
     this.tf = tf || '';
-    if (!this.symbol || !this.tf) return 0;
-    const q = new URLSearchParams({ symbol: this.symbol, tf: this.tf });
+    if (!this.symbol) return 0;
+    const q = new URLSearchParams({ symbol: this.symbol });
     const d = await getJSON(`${API}?${q}`);
     // A later load started while this fetch was in flight — two timeframe clicks
     // in a row, say. Its detachAll already cleared the chart and its rows are the
@@ -251,11 +267,11 @@ export class DrawingStore {
     return true;
   }
 
-  /** Drop every drawing on the instrument currently loaded. */
+  /** Drop every drawing on the instrument currently loaded (across all timeframes). */
   async clear() {
     if (this.readOnly) return false;
-    if (!this.symbol || !this.tf) return false;
-    await postJSON(API, { action: 'clear', symbol: this.symbol, tf: this.tf });
+    if (!this.symbol) return false;
+    await postJSON(API, { action: 'clear', symbol: this.symbol });
     this.detachAll();
   }
 

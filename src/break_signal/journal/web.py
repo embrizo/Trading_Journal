@@ -229,12 +229,16 @@ def _add_dashboard(app, cfg: "Config", db: JournalDB, tools: Tools, feed: Any | 
         })
 
     async def api_drawings(req):
-        """What was drawn on /chart for one (symbol, tf). Read-only, no token."""
+        """What was drawn on /chart for a symbol (all timeframes when `tf` is
+        omitted or 'all', or scoped to one `tf` when provided). Read-only."""
         symbol = req.query.get("symbol", "").strip()
         symbol = tools._sym(symbol) if symbol else ""
-        tf = _canon_or_raw(req.query.get("tf", ""))
-        if not symbol or not tf:
-            return respond({"error": "symbol and tf required"}, status=400)
+        raw_tf = req.query.get("tf", "").strip()
+        if not symbol:
+            return respond({"error": "symbol required"}, status=400)
+        if not raw_tf or raw_tf.lower() in ("all", "*"):
+            return respond({"symbol": symbol, "tf": "ALL", "drawings": db.drawings_for(symbol, None)})
+        tf = _canon_or_raw(raw_tf)
         return respond({"symbol": symbol, "tf": tf, "drawings": db.drawings_for(symbol, tf)})
 
     app.router.add_get("/", index)
@@ -469,6 +473,9 @@ _KIND_POINTS: dict[str, int | None] = {
     "longpos": 3, "shortpos": 3, "pricerange": 2,
     "ellipse": 2, "triangle": 3, "brush": None, "highlighter": None, "path": None,
     "callout": 2, "pricelabel": 1, "arrowup": 1, "arrowdown": 1, "sticker": 1,
+    "fibchannel": 3, "xabcd": 5, "abcd": 4, "headshoulders": 7, "elliott": 6,
+    "cyclelines": 2, "daterange": 2, "forecast": 2,
+    "circle": 2, "arc": 3, "rotatedrect": 3, "flag": 1,
 }
 DRAWING_KINDS = tuple(_KIND_POINTS)
 
@@ -526,9 +533,9 @@ def _make_drawings_handler(cfg: "Config", db: JournalDB, tools: Tools, respond):
                 tf = _canon_or_raw(raw_tf)
                 if not symbol:
                     return respond({"error": "symbol required"}, status=400)
-                if not tf:
-                    return respond({"error": "tf required"}, status=400)
                 if action == "add":
+                    if not tf:
+                        return respond({"error": "tf required"}, status=400)
                     kind = str(body.get("kind", "")).strip().lower()
                     if kind not in DRAWING_KINDS:
                         return respond({"error": f"kind must be one of {'|'.join(DRAWING_KINDS)}"},
@@ -541,8 +548,10 @@ def _make_drawings_handler(cfg: "Config", db: JournalDB, tools: Tools, respond):
                     extra["id"] = db.drawing_add(symbol, tf, kind, points, style)
                     msg = f"drawing #{extra['id']}: {symbol} {tf} {kind}"
                 else:
-                    n = db.drawings_clear(symbol, tf)
-                    msg = f"cleared {n} drawings on {symbol} {tf}"
+                    clear_tf = None if (not tf or tf.upper() in ("ALL", "*")) else tf
+                    n = db.drawings_clear(symbol, clear_tf)
+                    tf = clear_tf
+                    msg = f"cleared {n} drawings on {symbol} {clear_tf or 'ALL'}"
             elif action in ("update", "remove"):
                 did = int(body["id"])
                 points, style = body.get("points"), body.get("style")

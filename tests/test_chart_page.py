@@ -481,3 +481,87 @@ def test_tradingview_left_rail_tools_wired():
 
     asyncio.run(go())
     db.close()
+
+
+def test_expanded_tradingview_tool_groups_wired():
+    """Patterns group + FibChannel, DateRange, Forecast, Circle, Arc, RotatedRect, Flag."""
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            body = await (await c.get("/chart")).text()
+            assert 'data-group="patterns"' in body
+            added = (
+                "fibchannel", "xabcd", "abcd", "headshoulders", "elliott", "cyclelines",
+                "daterange", "forecast", "circle", "arc", "rotatedrect", "flag",
+            )
+            for tool in added:
+                assert f'data-tool="{tool}"' in body, tool
+                r = await c.get(f"/static/chart/primitives/{tool}.js")
+                assert r.status == 200, tool
+                assert "no-cache" in r.headers.get("Cache-Control", ""), tool
+            store = await (await c.get("/static/chart/drawings.js")).text()
+            for kind in added:
+                assert f"{kind}:" in store, kind
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_price_axis_plus_alert_wired():
+    """TradingView-style floating `+` alert button, popover, and Alerts sidebar are wired."""
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            body = await (await c.get("/chart")).text()
+            for el_id in ("price-plus", "alert-pop", "alerts-body", "alert-toast", "al-add-btn"):
+                assert f'id="{el_id}"' in body, el_id
+            r = await c.get("/static/chart/alerts.js")
+            assert r.status == 200
+            assert "no-cache" in r.headers.get("Cache-Control", "")
+            js = await r.text()
+            assert "export function attachAlerts" in js
+            assert "/api/alerts" in js
+            assert "createPriceLine" in js
+            main = await (await c.get("/static/chart/main.js")).text()
+            assert "attachAlerts(" in main
+
+    asyncio.run(go())
+    db.close()
+
+
+def test_tradingview_watchlist_and_7am_gmt7_change():
+    """OKX & Binance tickers compute daily change from 00:00 UTC (07:00 GMT+7),
+    and /chart exposes the 4-col Watchlist + Detail Card + Alerts tab."""
+    from break_signal.data import okx_rest
+
+    app, db = _app()
+
+    async def go():
+        # Verify OKX fetch_tickers prefers sodUtc0 (00:00 UTC = 07:00 GMT+7) over open24h
+        orig_get = okx_rest._get
+
+        async def fake_get(_session, _path, _params):
+            return [{"instId": "SOL-USDT-SWAP", "last": "110", "sodUtc0": "100", "open24h": "90"}]
+
+        okx_rest._get = fake_get
+        try:
+            res = await okx_rest.fetch_tickers(None)  # type: ignore[arg-type]
+        finally:
+            okx_rest._get = orig_get
+        assert res["SOL-USDT-SWAP"]["last"] == 110.0
+        assert res["SOL-USDT-SWAP"]["chg"] == pytest.approx(10.0)
+        assert res["SOL-USDT-SWAP"]["change24h"] == pytest.approx(10.0)
+        assert res["SOL-USDT-SWAP"]["open_utc0"] == 100.0
+
+        async with TestClient(TestServer(app)) as c:
+            body = await (await c.get("/chart")).text()
+            for marker in ('id="wl-detail"', 'id="wl-plus"', 'data-side-tab="wl"', 'data-side-tab="al"'):
+                assert marker in body, marker
+            wl = await (await c.get("/static/chart/watchlist.js")).text()
+            assert "Since 07:00 GMT+7" in wl
+            assert "wl-flag" in wl
+
+    asyncio.run(go())
+    db.close()

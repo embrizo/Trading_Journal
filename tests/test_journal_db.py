@@ -369,3 +369,40 @@ def test_tv_rail_migration_v7_to_v8(tmp_path):
     kinds = {r["kind"] for r in jdb.drawings_for("SOL-USDT-SWAP", "1D")}
     assert kinds == {"datepricerange", "longpos", "brush", "sticker"}
     jdb.close()
+
+
+def test_patterns_and_shapes_migration_v8_to_v9(tmp_path):
+    """A v8 database upgrades cleanly to v9 and accepts Patterns + extra shapes."""
+    from break_signal.journal.db import _DRAWING_KINDS_V8, JournalDB, SCHEMA_VERSION
+
+    path = tmp_path / "v8.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(f"""
+        CREATE TABLE schema_version (version INTEGER NOT NULL, applied_ts INTEGER NOT NULL);
+        INSERT INTO schema_version VALUES (8, 1000);
+        CREATE TABLE drawings (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol     TEXT NOT NULL,
+            tf         TEXT NOT NULL,
+            kind       TEXT NOT NULL CHECK (kind IN ({_DRAWING_KINDS_V8})),
+            points     TEXT NOT NULL,
+            style      TEXT,
+            created_ts INTEGER NOT NULL,
+            updated_ts INTEGER NOT NULL
+        );
+        INSERT INTO drawings (symbol, tf, kind, points, style, created_ts, updated_ts)
+        VALUES ('SOL-USDT-SWAP', '1D', 'sticker', '[{{"ts":1,"price":10}}]', '{{"icon":"🎯"}}', 100, 100);
+    """)
+    conn.commit()
+    conn.close()
+
+    jdb = JournalDB(path)
+    assert jdb.conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == SCHEMA_VERSION
+    jdb.drawing_add("SOL-USDT-SWAP", "1D", "xabcd",
+                    [{"ts": i, "price": 100.0 + i} for i in range(5)])
+    jdb.drawing_add("SOL-USDT-SWAP", "4H", "rotatedrect",
+                    [{"ts": i, "price": 100.0 + i} for i in range(3)])
+    jdb.drawing_add("SOL-USDT-SWAP", "1H", "flag", [{"ts": 10, "price": 110.0}])
+    kinds = {r["kind"] for r in jdb.drawings_for("SOL-USDT-SWAP")}
+    assert kinds == {"sticker", "xabcd", "rotatedrect", "flag"}
+    jdb.close()

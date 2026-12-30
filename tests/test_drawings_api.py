@@ -291,3 +291,44 @@ def test_tv_rail_kinds_fixed_and_variable_arity():
 
     asyncio.run(go())
     db.close()
+
+
+def test_cross_timeframe_drawings_shared_per_symbol():
+    """Omitting `tf` on GET /api/drawings (or clear) spans every timeframe of a symbol,
+    so a line drawn on 4H stays visible on 1H and 1D like TradingView."""
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            await c.post("/api/drawings", json={
+                "action": "add", "symbol": "SOL-USDT-SWAP", "tf": "4H",
+                "kind": "trendline", "points": PTS,
+            }, headers={"X-Journal-Token": TOKEN})
+            await c.post("/api/drawings", json={
+                "action": "add", "symbol": "SOL-USDT-SWAP", "tf": "1H",
+                "kind": "hline", "points": [PTS[0]],
+            }, headers={"X-Journal-Token": TOKEN})
+            await c.post("/api/drawings", json={
+                "action": "add", "symbol": "BTC-USDT-SWAP", "tf": "4H",
+                "kind": "hline", "points": [PTS[0]],
+            }, headers={"X-Journal-Token": TOKEN})
+
+            # Omitting tf returns drawings from both 4H and 1H on SOL, not BTC
+            all_sol = await (await c.get("/api/drawings?symbol=SOL-USDT-SWAP")).json()
+            assert len(all_sol["drawings"]) == 2
+            assert {d["tf"] for d in all_sol["drawings"]} == {"4H", "1H"}
+
+            # Explicit tf filter still works for callers that want one timeframe
+            only_4h = await (await c.get("/api/drawings?symbol=SOL-USDT-SWAP&tf=4H")).json()
+            assert len(only_4h["drawings"]) == 1
+
+            # Clear without tf removes all SOL drawings across TFs, leaves BTC intact
+            clr = await c.post("/api/drawings", json={
+                "action": "clear", "symbol": "SOL-USDT-SWAP",
+            }, headers={"X-Journal-Token": TOKEN})
+            assert clr.status == 200
+            assert (await (await c.get("/api/drawings?symbol=SOL-USDT-SWAP")).json())["drawings"] == []
+            assert len((await (await c.get("/api/drawings?symbol=BTC-USDT-SWAP")).json())["drawings"]) == 1
+
+    asyncio.run(go())
+    db.close()

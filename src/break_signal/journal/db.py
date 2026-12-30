@@ -28,7 +28,7 @@ from .models import (
     TradeEvent,
 )
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -171,7 +171,7 @@ CREATE TABLE IF NOT EXISTS drawings (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     symbol     TEXT NOT NULL,
     tf         TEXT NOT NULL,
-    kind       TEXT NOT NULL CHECK (kind IN ('trendline','hline','ray','rect','fib','text','vline','arrow','channel','fibext','fibtime','pitchfork','gannfan','gannbox','extended','hray','crossline','infoline','trendangle','datepricerange','longpos','shortpos','pricerange','ellipse','triangle','brush','highlighter','path','callout','pricelabel','arrowup','arrowdown','sticker')),
+    kind       TEXT NOT NULL CHECK (kind IN ('trendline','hline','ray','rect','fib','text','vline','arrow','channel','fibext','fibtime','pitchfork','gannfan','gannbox','extended','hray','crossline','infoline','trendangle','datepricerange','longpos','shortpos','pricerange','ellipse','triangle','brush','highlighter','path','callout','pricelabel','arrowup','arrowdown','sticker','fibchannel','xabcd','abcd','headshoulders','elliott','cyclelines','daterange','forecast','circle','arc','rotatedrect','flag')),
     points     TEXT NOT NULL,
     style      TEXT,
     created_ts INTEGER NOT NULL,
@@ -390,6 +390,40 @@ def _migrate_v8(conn: sqlite3.Connection) -> None:
     )
 
 
+_DRAWING_KINDS_V9 = (
+    _DRAWING_KINDS_V8
+    + ",'fibchannel','xabcd','abcd','headshoulders','elliott','cyclelines',"
+    + "'daterange','forecast','circle','arc','rotatedrect','flag'"
+)
+
+
+def _migrate_v9(conn: sqlite3.Connection) -> None:
+    """v8 → v9: allow TradingView patterns, fibchannel, daterange, forecast,
+    circle, arc, rotatedrect, flag. Same table-rebuild as v4–v8."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='drawings'").fetchone()
+    if row and "rotatedrect" in (row[0] or ""):
+        return
+    conn.executescript(
+        f"""
+        ALTER TABLE drawings RENAME TO drawings_v8;
+        CREATE TABLE drawings (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol     TEXT NOT NULL,
+            tf         TEXT NOT NULL,
+            kind       TEXT NOT NULL CHECK (kind IN ({_DRAWING_KINDS_V9})),
+            points     TEXT NOT NULL,
+            style      TEXT,
+            created_ts INTEGER NOT NULL,
+            updated_ts INTEGER NOT NULL
+        );
+        INSERT INTO drawings SELECT * FROM drawings_v8;
+        DROP TABLE drawings_v8;
+        CREATE INDEX IF NOT EXISTS idx_drawings_sym ON drawings(symbol, tf);
+        """
+    )
+
+
 def _loads(raw: Any) -> dict:
     try:
         d = json.loads(raw or "{}")
@@ -407,6 +441,7 @@ _MIGRATIONS: list[tuple[int, Any]] = [
     (6, _migrate_v6),
     (7, _migrate_v7),
     (8, _migrate_v8),
+    (9, _migrate_v9),
 ]
 
 # Bilingual word bank. Users extend freely; names are unique case-insensitively.
@@ -574,18 +609,28 @@ class JournalDB:
         self.conn.commit()
         return cur.rowcount > 0
 
-    def drawings_for(self, symbol: str, tf: str) -> list[dict]:
+    def drawings_for(self, symbol: str, tf: str | None = None) -> list[dict]:
+        """Return drawings for `symbol`. When `tf` is None/empty or '*', return
+        drawings across all timeframes of `symbol` (TradingView-style)."""
+        if not tf or tf.upper() in ("*", "ALL"):
+            rows = self.conn.execute(
+                "SELECT * FROM drawings WHERE symbol=? ORDER BY id", (symbol,))
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM drawings WHERE symbol=? AND tf=? ORDER BY id", (symbol, tf))
         out = []
-        for r in self.conn.execute(
-                "SELECT * FROM drawings WHERE symbol=? AND tf=? ORDER BY id", (symbol, tf)):
+        for r in rows:
             d = dict(r)
             d["points"] = json.loads(d["points"])
             d["style"] = json.loads(d["style"]) if d["style"] is not None else None
             out.append(d)
         return out
 
-    def drawings_clear(self, symbol: str, tf: str) -> int:
-        cur = self.conn.execute("DELETE FROM drawings WHERE symbol=? AND tf=?", (symbol, tf))
+    def drawings_clear(self, symbol: str, tf: str | None = None) -> int:
+        if not tf or tf.upper() in ("*", "ALL"):
+            cur = self.conn.execute("DELETE FROM drawings WHERE symbol=?", (symbol,))
+        else:
+            cur = self.conn.execute("DELETE FROM drawings WHERE symbol=? AND tf=?", (symbol, tf))
         self.conn.commit()
         return cur.rowcount
 

@@ -74,12 +74,12 @@ def _absorb(rows: dict[int, tuple], data: list[list], *, confirmed_only: bool) -
 async def fetch_tickers(
     session: aiohttp.ClientSession, inst_type: str = "SWAP"
 ) -> dict[str, dict]:
-    """Last price + 24h change for every ``inst_type`` instrument, in one call.
+    """Last price + daily change (since 00:00 UTC / 07:00 GMT+7) for every
+    ``inst_type`` instrument, in one call.
 
-    Returns ``{instId: {"last": float, "change24h": float | None}}`` where
-    ``change24h`` is the percentage move from the 24h-ago open (``None`` when
-    OKX reports a zero/absent open). Used by the dashboard watchlist and the
-    one-shot price alerts — no API key needed (public market data).
+    Uses OKX's ``sodUtc0`` (start-of-day price at 00:00 UTC = 07:00 Thailand
+    time), falling back to ``open24h`` only when ``sodUtc0`` is absent/zero.
+    Returns ``{instId: {"last": float, "chg": float | None, "change24h": float | None, "open_utc0": float | None}}``.
     """
     data = await _get(session, _TICKERS, {"instType": inst_type})
     out: dict[str, dict] = {}
@@ -89,12 +89,23 @@ async def fetch_tickers(
             last = float(t["last"])
         except (KeyError, TypeError, ValueError):
             continue
-        try:
-            open24 = float(t.get("open24h") or 0)
-        except (TypeError, ValueError):
-            open24 = 0.0
-        change = ((last - open24) / open24 * 100.0) if open24 else None
-        out[inst] = {"last": last, "change24h": change}
+        open_ref = 0.0
+        for field in ("sodUtc0", "open24h"):
+            try:
+                val = float(t.get(field) or 0)
+                if val > 0:
+                    open_ref = val
+                    break
+            except (TypeError, ValueError):
+                continue
+        chg = (last - open_ref) if open_ref else None
+        change_pct = (chg / open_ref * 100.0) if (chg is not None and open_ref) else None
+        out[inst] = {
+            "last": last,
+            "chg": chg,
+            "change24h": change_pct,
+            "open_utc0": open_ref or None,
+        }
     return out
 
 

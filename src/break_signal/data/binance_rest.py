@@ -20,6 +20,7 @@ host (e.g. ``https://data-api.binance.vision`` for the spot data mirror).
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -34,8 +35,14 @@ log = logging.getLogger(__name__)
 REST_URL = os.environ.get("BINANCE_REST_URL", "https://fapi.binance.com").rstrip("/")
 
 _KLINES = "/fapi/v1/klines"
+_TICKER_PRICE = "/fapi/v1/ticker/price"
 _MAX = 1500          # Binance per-call cap
 _TIMEOUT = aiohttp.ClientTimeout(total=30)
+
+# Cache today's 00:00 UTC (= 07:00 GMT+7 Thailand time) daily open per Binance symbol.
+# Keyed by (utc_day_int, binance_symbol) -> float open price so polling only hits
+# /fapi/v1/ticker/price once per interval and refreshes opens at 00:00 UTC rollover.
+_DAILY_OPEN_CACHE: dict[tuple[int, str], float] = {}
 
 # Project timeframe → Binance interval. Binance is lower-case for everything
 # except 1M (month), which would otherwise collide with 1m (minute).
@@ -140,3 +147,78 @@ async def fetch_candles(
         close=cols[:, 3].copy(),
         volume=cols[:, 4].copy(),
     )
+
+
+async def fetch_tickers(
+    session: aiohttp.ClientSession, symbols: list[str] | set[str] | None = None
+) -> dict[str, dict]:
+    """Last price + daily change since 00:00 UTC (07:00 GMT+7) on Binance USDⓈ-M.
+
+    Fetches all live prices in one ``/fapi/v1/ticker/price`` call, then resolves
+    the current UTC day's ``1d`` open price (cached until the next 00:00 UTC
+    rollover, fetched concurrently on cache miss) for each requested canonical
+    instId (e.g. ``SOL-USDT-SWAP``).
+    """
+    targets = list(symbols) if symbols else []
+    if not targets:
+        return {}
+
+    async with session.get(REST_URL + _TICKER_PRICE, timeout=_TIMEOUT) as resp:
+        if resp.status != 200:
+            body = await resp.text()
+            raise BinanceError(f"{_TICKER_PRICE} -> HTTP {resp.status}: {body[:200]}")
+        raw_prices = await resp.json()
+    price_map: dict[str, float] = {}
+    for row in raw_prices or []:
+        try:
+            price_map[str(row["symbol"]).upper()] = float(row["price"])
+        except (KeyError, TypeError, ValueError):
+            continue
+
+    utc_day = int(time.time() // 86400)
+    for k in [k for k in _DAILY_OPEN_CACHE if k[0] != utc_day]:
+        _DAILY_OPEN_CACHE.pop(k, None)
+
+    # Fetch missing daily opens concurrently (only on cold start / UTC midnight rollover)
+    missing_bsyms = sorted({
+        to_symbol(inst) for inst in targets
+        if to_symbol(inst) in price_map and (utc_day, to_symbol(inst)) not in _DAILY_OPEN_CACHE
+    })
+
+    async def _fetch_open(bsym: str) -> tuple[str, float | None]:
+        kl = await _get(session, {"symbol": bsym, "interval": "1d", "limit": "1"})
+        if not kl:
+            return bsym, None
+        open_utc0 = float(kl[0][1])
+        kline_day = int(kl[0][0]) // 86_400_000
+        # Only cache once Binance's 1d bar has actually rolled over to `utc_day`
+        if open_utc0 > 0 and kline_day == utc_day:
+            _DAILY_OPEN_CACHE[(utc_day, bsym)] = open_utc0
+        return bsym, (open_utc0 if open_utc0 > 0 else None)
+
+    fetched_opens: dict[str, float | None] = {}
+    if missing_bsyms:
+        results = await asyncio.gather(*(_fetch_open(b) for b in missing_bsyms),
+                                       return_exceptions=True)
+        for bsym, res in zip(missing_bsyms, results):
+            if isinstance(res, Exception):
+                log.debug("binance daily open fetch failed for %s: %s", bsym, res)
+            else:
+                fetched_opens[res[0]] = res[1]
+
+    out: dict[str, dict] = {}
+    for inst in targets:
+        bsym = to_symbol(inst)
+        last = price_map.get(bsym)
+        if last is None:
+            continue
+        open_utc0 = _DAILY_OPEN_CACHE.get((utc_day, bsym), fetched_opens.get(bsym))
+        chg = (last - open_utc0) if (open_utc0 and open_utc0 > 0) else None
+        change_pct = (chg / open_utc0 * 100.0) if (chg is not None and open_utc0) else None
+        out[inst] = {
+            "last": last,
+            "chg": chg,
+            "change24h": change_pct,
+            "open_utc0": open_utc0 if (open_utc0 and open_utc0 > 0) else None,
+        }
+    return out

@@ -8,6 +8,7 @@ import { attachLegend } from './legend.js';
 import { DrawingStore } from './drawings.js';
 import { attachToolbar } from './toolbar.js';
 import { attachWatchlist } from './watchlist.js';
+import { attachAlerts } from './alerts.js';
 import { levelsHtml } from './levels.js';
 import { TextNote } from './primitives/text.js';
 import { Callout } from './primitives/callout.js';
@@ -25,7 +26,7 @@ const BARS = 500;
 /** Page state. Later tasks hang their own series and tools off this object. */
 export const state = { chart: null, price: null, panes: null, cfg: {}, symbol: '', tf: '',
                        lineSeries: [], markers: null, legend: null,
-                       drawings: null, toolbar: null, drawTools: null, watchlist: null,
+                       drawings: null, toolbar: null, drawTools: null, watchlist: null, alerts: null,
                        magnet: false, candleByTime: null, drawingsHidden: false,
                        macdSeries: null, lastInd: null,
                        keepDrawing: false, locked: false, history: null,
@@ -187,8 +188,10 @@ const WIDTHS = [1, 2, 3];
 const FILL_KINDS = new Set([
   'rect', 'channel', 'gannbox', 'datepricerange', 'pricerange',
   'longpos', 'shortpos', 'ellipse', 'triangle', 'highlighter',
+  'fibchannel', 'xabcd', 'headshoulders', 'daterange', 'forecast',
+  'circle', 'arc', 'rotatedrect',
 ]);
-const AUTO_COLOR_KINDS = new Set(['datepricerange', 'pricerange']);
+const AUTO_COLOR_KINDS = new Set(['datepricerange', 'pricerange', 'forecast']);
 const OPACITIES = [
   { label: '0%', val: 0 },
   { label: '12%', val: 0.12 },
@@ -766,6 +769,7 @@ async function loadChart(symbol, tf, { fit = true } = {}) {
     // The server resolves aliases (SOL → SOL-USDT-SWAP); show what it charted.
     if (d.symbol && d.symbol !== state.symbol) { state.symbol = d.symbol; syncUi(); }
     if (state.watchlist) state.watchlist.setActive(state.symbol);
+    if (state.alerts) state.alerts.syncLines();
     setStatus(warn, !!warn);
     // Last, and with the symbol the server charted: the drawings table is keyed
     // by the canonical symbol, not by whatever was typed.
@@ -879,8 +883,34 @@ export async function boot() {
   state.toolbar = attachToolbar($('#rail'),
                                 { onTool: (t) => state.drawTools.setTool(t), canWrite });
   attachStylePicker();
-  // Right-hand watchlist: the dashboard's live-price list, a click charts a row.
-  state.watchlist = attachWatchlist({ el: $('#watchlist'), onPick: (s) => loadChart(s, state.tf) });
+  // Price alerts: TradingView-style floating `+` on the right price axis + alert lines + sidebar list.
+  state.alerts = attachAlerts({
+    chart: state.chart, price: state.price, chartEl: $('#chart'),
+    plusEl: $('#price-plus'), popEl: $('#alert-pop'), listEl: $('#alerts-body'),
+    toastEl: $('#alert-toast'), addBtnEl: $('#al-add-btn'),
+    canWrite,
+    getSymbol: () => state.symbol,
+    getLastPrice: () => (state.candles && state.candles.length ? state.candles[state.candles.length - 1].close : null),
+    onPickSymbol: (s) => loadChart(s, state.tf),
+    setStatus,
+  });
+  // Right-hand watchlist: TradingView-style 4-col list + detail card + feeds alerts (single poll).
+  state.watchlist = attachWatchlist({
+    el: $('#watchlist'), onPick: (s) => loadChart(s, state.tf),
+    onAlerts: (alerts) => state.alerts.applyAlerts(alerts),
+    canWrite, getExchange: () => state.cfg.exchange, setStatus,
+  });
+  // Sidebar tab switcher: Watchlist ↔ Alerts
+  $('#watchlist').addEventListener('click', (e) => {
+    const tab = e.target.closest('[data-side-tab]');
+    if (!tab) return;
+    const which = tab.dataset.sideTab;
+    for (const b of $('#watchlist').querySelectorAll('[data-side-tab]')) {
+      b.classList.toggle('on', b.dataset.sideTab === which);
+    }
+    $('#wl-view').classList.toggle('on', which === 'wl');
+    $('#al-view').classList.toggle('on', which === 'al');
+  });
   const syms = symbolSuggestions(state.cfg);
   $('#symbol-list').innerHTML = syms.map(s => `<option value="${esc(s)}">`).join('');
 
@@ -947,7 +977,7 @@ export async function boot() {
   $('#tool-clear').addEventListener('click', async () => {
     if (state.drawings.readOnly) return;
     const n = state.drawings.all().length;
-    if (!n || !window.confirm(`Remove all ${n} drawing(s) on ${state.symbol} ${state.tf}?`)) return;
+    if (!n || !window.confirm(`Remove all ${n} drawing(s) on ${state.symbol}?`)) return;
     try {
       await state.drawings.clear();
       if (state.history) { state.history.reset(); syncHist(); }

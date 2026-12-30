@@ -1,14 +1,10 @@
 """Live price feed for the dashboard watchlist + one-shot price alerts.
 
-One background task polls OKX tickers for every tracked symbol (the watchlist,
-the configured breakout ``watches``, and any symbol with an active alert),
-caches ``last`` price + 24h change for the dashboard to read, and fires one-shot
-price alerts to the notifiers the moment a target is reached.
-
-Prices come straight from OKX public tickers — symbols are OKX instIds either
-way, and one REST call returns every instrument, so the cost is flat regardless
-of how many symbols are tracked. This is independent of ``cfg.exchange`` (which
-selects the breakout engine's candle source); the watchlist is OKX-priced.
+One background task polls exchange tickers (OKX or Binance USDⓈ-M, matching
+``cfg.exchange``) for every tracked symbol (the watchlist, the configured
+breakout ``watches``, and any symbol with an active alert), caches ``last``
+price + daily change since 00:00 UTC (07:00 GMT+7) for the dashboard/chart,
+and fires one-shot price alerts to the notifiers the moment a target is hit.
 """
 from __future__ import annotations
 
@@ -19,7 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import aiohttp
 
-from ..data import okx_rest
+from ..data import binance_rest, okx_rest
 
 if TYPE_CHECKING:
     from ..config import Config
@@ -45,7 +41,8 @@ class PriceFeed:
 
     async def run(self) -> None:
         interval = max(5, int(getattr(self.cfg.web, "watchlist_poll_seconds", 15)))
-        log.info("price feed: polling OKX tickers every %ds", interval)
+        ex = getattr(self.cfg, "exchange", "okx").upper()
+        log.info("price feed: polling %s tickers every %ds", ex, interval)
         while True:
             try:
                 await self._poll_once()
@@ -54,9 +51,12 @@ class PriceFeed:
             await asyncio.sleep(interval)
 
     async def _poll_once(self) -> None:
-        async with aiohttp.ClientSession() as session:
-            tickers = await okx_rest.fetch_tickers(session)
         tracked = set(self.tracked_symbols())
+        async with aiohttp.ClientSession() as session:
+            if getattr(self.cfg, "exchange", "okx").lower() == "binance":
+                tickers = await binance_rest.fetch_tickers(session, tracked)
+            else:
+                tickers = await okx_rest.fetch_tickers(session)
         # keep only what we track, but preserve the last known price for a symbol
         # momentarily missing from a response rather than blanking the dashboard
         self.prices = {s: tickers[s] for s in tracked if s in tickers}

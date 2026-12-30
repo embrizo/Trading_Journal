@@ -75,7 +75,7 @@
   #rail .rflyout button:hover { background:var(--bg); border-color:var(--line) }
   #rail .rflyout button.on { color:var(--accent); border-color:var(--accent) }
   #rail .rflyout button svg { flex:none }
-  #chart { position:absolute; inset:44px 240px 0 48px }
+  #chart { position:absolute; inset:44px 290px 0 48px }
 
   /* top-bar tool icons (fit / screenshot / fullscreen), right-aligned */
   #tools { display:flex; gap:2px }
@@ -87,25 +87,73 @@
   #tools button:disabled:hover { color:var(--muted); border-color:transparent }
   #tools .sep { width:1px; align-self:stretch; margin:6px 3px; background:var(--line) }
 
-  /* right watchlist panel: symbol · last · 24h %, click a row to chart it */
-  #watchlist { position:absolute; inset:44px 0 0 auto; width:240px; border-left:1px solid var(--line);
+  /* right TradingView-style Watchlist & Alerts sidebar */
+  #watchlist { position:absolute; inset:44px 0 0 auto; width:290px; border-left:1px solid var(--line);
                background:var(--bg); z-index:2; display:flex; flex-direction:column }
-  #watchlist .wl-head { display:flex; align-items:center; justify-content:space-between; padding:8px 10px;
-                        border-bottom:1px solid var(--line); color:var(--muted); font-size:12px; letter-spacing:.04em }
-  #watchlist .wl-cols { display:grid; grid-template-columns:1fr auto auto; gap:8px; padding:4px 10px 5px;
-                        color:var(--muted); font-size:11px; border-bottom:1px solid var(--line) }
-  #watchlist .wl-cols span:not(:first-child) { text-align:right }
-  #wl-body { overflow-y:auto; flex:1 }
-  .wl-row { display:grid; grid-template-columns:1fr auto auto; gap:8px; align-items:center; width:100%;
-            text-align:left; background:transparent; border:0; border-bottom:1px solid #1d212a; color:var(--fg);
-            padding:6px 10px; cursor:pointer; font:inherit }
+  #watchlist .wl-tabs { display:flex; align-items:center; gap:4px; padding:6px 8px;
+                        border-bottom:1px solid var(--line) }
+  #watchlist .wl-tab { background:transparent; color:var(--muted); border:1px solid transparent;
+                       border-radius:6px; padding:4px 9px; font:600 12px/1 system-ui,sans-serif;
+                       cursor:pointer; display:inline-flex; align-items:center; gap:5px }
+  #watchlist .wl-tab:hover { color:var(--fg) }
+  #watchlist .wl-tab.on { color:var(--fg); background:var(--panel); border-color:var(--line) }
+  #watchlist .wl-head-acts { margin-left:auto; display:flex; align-items:center; gap:6px }
+  #wl-plus { width:24px; height:24px; display:grid; place-items:center; background:transparent;
+             color:var(--muted); border:1px solid transparent; border-radius:5px; cursor:pointer;
+             font:500 17px/1 system-ui,sans-serif; padding:0 }
+  #wl-plus:hover { color:var(--fg); border-color:var(--line); background:var(--panel) }
+  #wl-add-wrap { display:none; gap:5px; padding:6px 8px; border-bottom:1px solid var(--line); background:var(--panel) }
+  #wl-add-wrap.open { display:flex }
+  #wl-add-in { flex:1; min-width:0; text-transform:uppercase; background:var(--bg); color:var(--fg);
+               border:1px solid var(--line); border-radius:5px; padding:4px 7px; font-size:12px }
+  #wl-add-in:focus { outline:none; border-color:var(--accent) }
+  #wl-add-go { background:#2962ff; color:#fff; border:0; border-radius:5px; padding:4px 9px;
+               font-size:12px; font-weight:600; cursor:pointer }
+  #wl-view, #al-view { display:none; flex-direction:column; flex:1; min-height:0 }
+  #wl-view.on, #al-view.on { display:flex }
+  #watchlist .wl-cols { display:grid; grid-template-columns:12px 20px 1fr 62px 54px 52px; gap:5px;
+                        padding:5px 8px; color:var(--muted); font-size:11px; border-bottom:1px solid var(--line) }
+  #watchlist .wl-cols span:nth-child(n+4) { text-align:right }
+  .wl-sec { padding:5px 8px 3px; font-size:10px; letter-spacing:.06em; font-weight:600 }
+  #wl-body { overflow-y:auto; flex:1; padding:2px 4px }
+  .wl-row { position:relative; display:grid; grid-template-columns:10px 20px 1fr 62px 54px 52px;
+            gap:5px; align-items:center; width:100%; border:1px solid transparent; border-radius:6px;
+            color:var(--fg); padding:5px 4px; cursor:pointer; font-size:12px; user-select:none }
   .wl-row:hover { background:var(--panel) }
-  .wl-row.on { background:#1b2430; box-shadow:inset 2px 0 0 var(--accent) }
+  .wl-row.on { background:#1c202a; border-color:#5a6270 }
+  .wl-flag { width:8px; height:12px; display:inline-block; background:#262a33;
+             clip-path:polygon(0 0,100% 0,72% 50%,100% 100%,0 100%); cursor:pointer }
+  .wl-flag:hover { background:#e76f51 }
+  .wl-flag.on { background:#f23645 }
+  .wl-av { width:18px; height:18px; border-radius:50%; display:grid; place-items:center;
+           font:700 8px/1 system-ui,sans-serif; color:#fff; flex:none }
   .wl-sym { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-  .wl-last, .wl-chg { font-variant-numeric:tabular-nums; text-align:right }
-  .wl-chg { min-width:54px }
-  .wl-empty { padding:10px }
+  .wl-last, .wl-chg-abs, .wl-chg { font-variant-numeric:tabular-nums; text-align:right;
+                                   white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .wl-rm { position:absolute; right:4px; top:50%; transform:translateY(-50%); display:none;
+           background:#262a33; color:var(--fg); border-radius:4px; padding:1px 5px; font-size:10px }
+  .wl-row.has-rm:hover .wl-chg { opacity:0 }
+  .wl-row:hover .wl-rm { display:inline-block }
+  .wl-rm:hover { background:#e63946; color:#fff }
+  .wl-empty { padding:12px; font-size:12px }
   .up { color:var(--up) } .dn { color:var(--dn) }
+
+  /* Selected symbol detail card (bottom of Watchlist, matching TradingView) */
+  #wl-detail { border-top:1px solid var(--line); padding:10px 12px 12px; background:#12151c; flex:none }
+  #wl-detail:empty { display:none }
+  .wd-top { display:flex; align-items:center; gap:9px; margin-bottom:8px }
+  .wd-av { width:30px; height:30px; border-radius:50%; display:grid; place-items:center;
+           font:700 12px/1 system-ui,sans-serif; color:#fff; flex:none }
+  .wd-sym { font-size:15px; font-weight:700; letter-spacing:.02em }
+  .wd-sub { font-size:11px }
+  .wd-pills { display:flex; align-items:center; gap:6px; margin-bottom:8px }
+  .wd-ex { background:#222631; color:var(--fg); border-radius:10px; padding:2px 8px; font-size:10px; font-weight:600 }
+  .wd-open { background:rgba(42,157,143,.16); color:var(--up); border-radius:10px; padding:2px 8px; font-size:10px; font-weight:600 }
+  .wd-price-row { display:flex; align-items:baseline; gap:6px; margin-bottom:2px }
+  .wd-price { font-size:24px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.15 }
+  .wd-unit { font-size:11px; font-weight:600 }
+  .wd-chg-row { display:flex; gap:10px; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; margin-bottom:6px }
+  .wd-foot { font-size:10px }
 
   /* engine support/resistance table, floating at the top-right of the price pane */
   #levels { position:absolute; top:6px; right:70px; z-index:3; pointer-events:none;
@@ -161,6 +209,62 @@
   /* drag-to-zoom selection rectangle over the price pane */
   #zoom-box { position:absolute; display:none; pointer-events:none; z-index:4;
               background:rgba(41,98,255,.16); border:1px solid #2962ff }
+
+  /* TradingView-style floating `+` button on the right price axis */
+  #price-plus { position:absolute; display:none; place-items:center; width:22px; height:22px;
+                border-radius:4px; background:#363a45; color:#f1f3f7; border:1px solid #4c525e;
+                font:600 15px/1 system-ui,sans-serif; cursor:pointer; z-index:5; padding:0;
+                box-shadow:0 2px 6px rgba(0,0,0,.4) }
+  #price-plus:hover { background:#2962ff; border-color:#2962ff; color:#fff }
+
+  /* Add Alert popover */
+  #alert-pop { position:absolute; display:none; z-index:7; width:270px; background:var(--panel);
+               border:1px solid var(--line); border-radius:8px; padding:10px;
+               box-shadow:0 10px 30px rgba(0,0,0,.55) }
+  #alert-pop.open { display:block }
+  #alert-pop .ap-head { display:flex; align-items:center; justify-content:space-between;
+                        font-size:12px; font-weight:600; margin-bottom:8px; color:var(--fg) }
+  #alert-pop .ap-x { background:transparent; border:0; color:var(--muted); cursor:pointer; font-size:13px }
+  #alert-pop .ap-x:hover { color:var(--fg) }
+  #alert-pop .ap-form { display:flex; flex-direction:column; gap:7px }
+  #alert-pop .ap-row { display:grid; grid-template-columns:1fr 1fr; gap:6px }
+  #alert-pop select, #alert-pop input { width:100%; background:var(--bg); color:var(--fg);
+    border:1px solid var(--line); border-radius:6px; padding:5px 7px; font:12px system-ui,sans-serif }
+  #alert-pop select:focus, #alert-pop input:focus { outline:none; border-color:var(--accent) }
+  #alert-pop .ap-foot { display:flex; justify-content:flex-end; gap:6px; margin-top:2px }
+  #alert-pop .ap-cancel { background:transparent; color:var(--muted); border:1px solid var(--line);
+                          border-radius:6px; padding:4px 10px; cursor:pointer; font-size:12px }
+  #alert-pop .ap-save { background:#2962ff; color:#fff; border:1px solid #2962ff;
+                        border-radius:6px; padding:4px 10px; cursor:pointer; font-size:12px; font-weight:600 }
+  #alert-pop .ap-save:hover { filter:brightness(1.1) }
+
+  /* Toast notification when an alert is created or fires */
+  #alert-toast { position:fixed; top:54px; left:50%; transform:translateX(-50%); z-index:9;
+                 display:none; background:#1f2430; color:#f1f3f7; border:1px solid #f59e0b;
+                 border-radius:8px; padding:7px 14px; font-size:13px; box-shadow:0 8px 24px rgba(0,0,0,.5) }
+  #alert-toast.show { display:block }
+
+  /* Right sidebar Alerts tab */
+  #alerts-sec { display:flex; flex-direction:column; flex:1; min-height:0 }
+  #alerts-sec .al-head { display:flex; align-items:center; justify-content:space-between; padding:7px 10px;
+                         border-bottom:1px solid var(--line); color:var(--muted); font-size:12px; letter-spacing:.04em }
+  #alerts-sec .al-add { background:var(--panel); color:var(--fg); border:1px solid var(--line);
+                        border-radius:5px; padding:1px 7px; font-size:12px; cursor:pointer }
+  #alerts-sec .al-add:hover { border-color:var(--accent) }
+  #alerts-body { overflow-y:auto; flex:1 }
+  .al-row { display:flex; align-items:center; justify-content:space-between; gap:6px;
+            padding:6px 10px; border-bottom:1px solid #1d212a; font-size:12px }
+  .al-row.cur { background:#181d27 }
+  .al-main { min-width:0; flex:1; cursor:pointer }
+  .al-top { display:flex; align-items:center; gap:6px; flex-wrap:wrap }
+  .al-sym { font-weight:600 }
+  .al-cond { font-variant-numeric:tabular-nums; color:#f59e0b }
+  .al-note { font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px }
+  .al-acts { display:flex; gap:3px; flex:none }
+  .al-btn { background:transparent; color:var(--muted); border:1px solid var(--line);
+            border-radius:4px; padding:1px 5px; font-size:11px; cursor:pointer }
+  .al-btn:hover { color:var(--fg); border-color:var(--accent) }
+  .al-empty { padding:10px; font-size:12px }
 
   /* OHLC legend + indicator badge, floating over the top-left of the price pane */
   #legend { position:absolute; left:56px; top:50px; z-index:3; pointer-events:none;
@@ -365,6 +469,54 @@
           <rect x="4" y="4" width="16" height="16"/><path d="M4 12 H20 M12 4 V20" opacity=".6"/>
         </svg><span>Gann box</span>
       </button>
+      <button data-tool="fibchannel" title="Fib channel — base line (two clicks), then parallel offset">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M3 14 L17 4 M5 18 L19 8 M7 22 L21 12"/>
+        </svg><span>Fib channel</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Patterns: XABCD harmonic, ABCD, Head & Shoulders, Elliott Wave, Cycle Lines. -->
+  <div class="rgroup" data-group="patterns">
+    <button class="rgbtn" data-group-btn title="Patterns">
+      <span class="rgicon"></span><span class="rgcaret"></span>
+    </button>
+    <div class="rflyout">
+      <button data-tool="xabcd" title="XABCD pattern — click 5 pivots (X, A, B, C, D)">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 19 L7 6 L12 13 L17 7 L21 18"/>
+          <circle cx="3" cy="19" r="1.5"/><circle cx="7" cy="6" r="1.5"/><circle cx="12" cy="13" r="1.5"/>
+          <circle cx="17" cy="7" r="1.5"/><circle cx="21" cy="18" r="1.5"/>
+        </svg><span>XABCD pattern</span>
+      </button>
+      <button data-tool="abcd" title="ABCD pattern — click 4 pivots (A, B, C, D)">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 18 L9 6 L15 14 L20 5"/>
+          <circle cx="4" cy="18" r="1.5"/><circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="14" r="1.5"/><circle cx="20" cy="5" r="1.5"/>
+        </svg><span>ABCD pattern</span>
+      </button>
+      <button data-tool="headshoulders" title="Head &amp; Shoulders — click 7 points">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 18 L6 11 L9 16 L12 5 L15 16 L18 11 L22 18"/><path d="M4 16 H20" stroke-dasharray="2 2"/>
+        </svg><span>Head &amp; Shoulders</span>
+      </button>
+      <button data-tool="elliott" title="Elliott Impulse Wave (12345) — click 6 pivots">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 19 L7 12 L10 16 L15 6 L18 11 L21 4"/>
+        </svg><span>Elliott Wave (12345)</span>
+      </button>
+      <button data-tool="cyclelines" title="Cycle lines — two clicks set the repeating time interval">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+          <path d="M5 4 V20 M12 4 V20 M19 4 V20" stroke-dasharray="3 2"/>
+        </svg><span>Cycle lines</span>
+      </button>
     </div>
   </div>
 
@@ -401,6 +553,18 @@
              stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 5 H20 M4 19 H20 M12 5 V19 M9 8 L12 5 L15 8"/>
         </svg><span>Price range</span>
+      </button>
+      <button data-tool="daterange" title="Date range — horizontal bar count, duration &amp; Vol">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M5 4 V20 M19 4 V20 M5 12 H19 M16 9 L19 12 L16 15"/>
+        </svg><span>Date range</span>
+      </button>
+      <button data-tool="forecast" title="Forecast — entry to target projection with % &amp; duration">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 18 L19 6"/><path d="M4 6 H19" stroke-dasharray="3 2"/><circle cx="19" cy="6" r="2"/>
+        </svg><span>Forecast</span>
       </button>
     </div>
   </div>
@@ -448,6 +612,24 @@
           <path d="M3 18 L8 10 L14 15 L20 6"/><path d="M15 6 H20 V11"/>
         </svg><span>Path</span>
       </button>
+      <button data-tool="circle" title="Circle — click center, then drag to radius">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" aria-hidden="true">
+          <circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/>
+        </svg><span>Circle</span>
+      </button>
+      <button data-tool="arc" title="Arc / Curve — click start, end, then pull the peak">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 17 Q12 3 20 17"/>
+        </svg><span>Arc</span>
+      </button>
+      <button data-tool="rotatedrect" title="Rotated rectangle — base edge (2 clicks), then height">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 14 L15 5 L20 11 L9 20 Z"/>
+        </svg><span>Rotated rectangle</span>
+      </button>
     </div>
   </div>
 
@@ -486,6 +668,12 @@
              stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M12 20 L19 12 H14.5 V4 H9.5 V12 H5 Z"/>
         </svg><span>Arrow down</span>
+      </button>
+      <button data-tool="flag" title="Flag mark — click to place a flag pin">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M6 20 V4 L18 8.5 L6 13"/>
+        </svg><span>Flag mark</span>
       </button>
     </div>
   </div>
@@ -557,11 +745,32 @@
     </svg>
   </button>
 </div>
-<div id="chart"><div id="levels"></div><div id="zoom-box"></div></div>
+<div id="chart"><div id="levels"></div><div id="zoom-box"></div><button id="price-plus" type="button" aria-label="Add price alert">+</button><div id="alert-pop" role="dialog" aria-label="Add price alert"></div></div>
+<div id="alert-toast" role="status"></div>
 <aside id="watchlist">
-  <div class="wl-head"><span>Watchlist</span><span id="wl-updated" class="muted"></span></div>
-  <div class="wl-cols"><span>Symbol</span><span>Last</span><span>Chg%</span></div>
-  <div id="wl-body"></div>
+  <div class="wl-tabs">
+    <button class="wl-tab on" data-side-tab="wl" type="button">Watchlist</button>
+    <button class="wl-tab" data-side-tab="al" type="button">🔔 Alerts</button>
+    <div class="wl-head-acts">
+      <span id="wl-updated" class="muted" style="font-size:11px"></span>
+      <button id="wl-plus" type="button" title="Add symbol to watchlist">+</button>
+    </div>
+  </div>
+  <div id="wl-add-wrap">
+    <input id="wl-add-in" placeholder="e.g. BTC or STRK" autocomplete="off" spellcheck="false">
+    <button id="wl-add-go" type="button">Add</button>
+  </div>
+  <div id="wl-view" class="on">
+    <div class="wl-cols"><span></span><span></span><span>Symbol</span><span>Last</span><span>Chg</span><span title="Change since 07:00 GMT+7">Chg%</span></div>
+    <div id="wl-body"></div>
+    <div id="wl-detail"></div>
+  </div>
+  <div id="al-view">
+    <section id="alerts-sec">
+      <div class="al-head"><span>Price alerts</span><button id="al-add-btn" class="al-add" title="Add price alert">+ Alert</button></div>
+      <div id="alerts-body"></div>
+    </section>
+  </div>
 </aside>
 <div id="style" aria-label="drawing style"></div>
 <div id="legend"><div id="ohlc"></div><div id="badge"></div></div>
