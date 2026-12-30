@@ -10,6 +10,8 @@ import { attachToolbar } from './toolbar.js';
 import { attachWatchlist } from './watchlist.js';
 import { levelsHtml } from './levels.js';
 import { TextNote } from './primitives/text.js';
+import { Callout } from './primitives/callout.js';
+import { STICKERS } from './primitives/sticker.js';
 import { Measure } from './primitives/measure.js';
 import { History } from './history.js';
 
@@ -182,7 +184,11 @@ const SWATCHES = [
   '#a78bfa', '#f4a261', '#f472b6', '#8b91a0', '#d7dae0',
 ];
 const WIDTHS = [1, 2, 3];
-const FILL_KINDS = new Set(['rect', 'channel', 'gannbox', 'datepricerange']);
+const FILL_KINDS = new Set([
+  'rect', 'channel', 'gannbox', 'datepricerange', 'pricerange',
+  'longpos', 'shortpos', 'ellipse', 'triangle', 'highlighter',
+]);
+const AUTO_COLOR_KINDS = new Set(['datepricerange', 'pricerange']);
 const OPACITIES = [
   { label: '0%', val: 0 },
   { label: '12%', val: 0.12 },
@@ -211,6 +217,7 @@ function toolDefaultStyle(kind) {
   if (s.color) out.color = s.color;
   if (Number.isFinite(s.width)) out.width = s.width;
   if (Number.isFinite(s.fillAlpha)) out.fillAlpha = s.fillAlpha;
+  if (s.icon) out.icon = s.icon;
   return out;
 }
 
@@ -234,7 +241,7 @@ function syncPicker() {
   if (!store || store.readOnly) { el.classList.remove('show'); return; }
   const sel = store.selected && store.selected.id != null ? store.selected : null;
   const activeTool = state.toolbar ? state.toolbar.active() : 'cursor';
-  const toolMode = !sel && activeTool && activeTool !== 'cursor' && activeTool !== 'measure';
+  const toolMode = !sel && activeTool && activeTool !== 'cursor' && activeTool !== 'measure' && activeTool !== 'zoom';
   const show = !!sel || toolMode;
   el.classList.toggle('show', show);
   if (!show) return;
@@ -242,24 +249,35 @@ function syncPicker() {
   const kind = sel ? sel.kind : activeTool;
   const def = toolDefaultStyle(kind);
   const rawColor = sel ? (sel.style.color || null) : (def.color || null);
-  const curColor = (sel ? sel.color() : (def.color || (kind === 'datepricerange' ? '#2962ff' : '#a78bfa'))).toLowerCase();
+  const isAutoKind = AUTO_COLOR_KINDS.has(kind);
+  const curColor = (sel ? sel.color() : (def.color || (isAutoKind ? '#2962ff' : '#a78bfa'))).toLowerCase();
   const curWidth = sel ? sel.lineWidth() : (def.width || 2);
   const isCustomColor = !!rawColor && !SWATCHES.includes(rawColor.toLowerCase());
-  const isAutoRange = kind === 'datepricerange' && !rawColor;
+  const isAutoRange = isAutoKind && !rawColor;
 
   const parts = [];
   parts.push(`<span class="st-lbl">${esc(sel ? kind : `${kind} default`)}</span>`);
-  if (kind === 'datepricerange') {
+  if (kind === 'sticker') {
+    const curIcon = sel ? sel.icon() : (def.icon || STICKERS[0]);
+    parts.push(STICKERS.map(ic =>
+      `<button class="stk${ic === curIcon ? ' on' : ''}" data-icon="${esc(ic)}" title="sticker">${esc(ic)}</button>`).join(''));
+    parts.push('<span class="st-sep"></span>');
+    parts.push(WIDTHS.map(n =>
+      `<button class="wd${n === curWidth ? ' on' : ''}" data-width="${n}" title="size ${n}"><i style="height:${n}px"></i></button>`).join(''));
+    el.innerHTML = parts.join('');
+    return;
+  }
+  if (isAutoKind) {
     parts.push(`<button class="auto-btn${isAutoRange ? ' on' : ''}" data-auto-color="1" title="Auto colour (blue up / red down)">Auto</button>`);
   }
   parts.push(SWATCHES.map(c =>
-    `<button class="sw${rawColor && c === rawColor.toLowerCase() ? ' on' : (!rawColor && kind !== 'datepricerange' && c === curColor ? ' on' : '')}" data-color="${c}" style="background:${c}" title="${c}"></button>`).join(''));
+    `<button class="sw${rawColor && c === rawColor.toLowerCase() ? ' on' : (!rawColor && !isAutoKind && c === curColor ? ' on' : '')}" data-color="${c}" style="background:${c}" title="${c}"></button>`).join(''));
   parts.push(`<label class="sw-custom${isCustomColor ? ' on' : ''}" title="Custom colour"${isCustomColor ? ` style="background:${esc(rawColor)}"` : ''}><input type="color" id="style-color" value="${esc(curColor)}"></label>`);
   parts.push('<span class="st-sep"></span>');
   parts.push(WIDTHS.map(n =>
     `<button class="wd${n === curWidth ? ' on' : ''}" data-width="${n}" title="width ${n}"><i style="height:${n}px"></i></button>`).join(''));
   if (FILL_KINDS.has(kind)) {
-    const defAlpha = kind === 'gannbox' ? 0.06 : (kind === 'channel' ? 0.10 : (kind === 'datepricerange' ? 0.16 : 0.12));
+    const defAlpha = kind === 'gannbox' ? 0.06 : (kind === 'channel' ? 0.10 : (kind === 'highlighter' ? 0.35 : (kind === 'longpos' || kind === 'shortpos' ? 0.22 : (isAutoKind ? 0.16 : 0.12))));
     const curAlpha = sel ? sel.fillAlpha(defAlpha) : (Number.isFinite(def.fillAlpha) ? def.fillAlpha : defAlpha);
     parts.push('<span class="st-sep"></span>');
     parts.push(OPACITIES.map(o =>
@@ -301,7 +319,7 @@ function attachStylePicker() {
       return;
     }
     const activeTool = state.toolbar ? state.toolbar.active() : 'cursor';
-    if (activeTool && activeTool !== 'cursor' && activeTool !== 'measure') {
+    if (activeTool && activeTool !== 'cursor' && activeTool !== 'measure' && activeTool !== 'zoom') {
       setToolDefaultStyle(activeTool, patch);
       syncPicker();
     }
@@ -310,6 +328,7 @@ function attachStylePicker() {
   el.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
+    if (b.dataset.icon) { applyStylePatch({ icon: b.dataset.icon }); return; }
     if (b.dataset.autoColor) { applyStylePatch({ color: null }); return; }
     if (b.dataset.color) { applyStylePatch({ color: b.dataset.color }); return; }
     if (b.dataset.width) { applyStylePatch({ width: Number(b.dataset.width) }); return; }
@@ -349,9 +368,11 @@ function attachStylePicker() {
  */
 function attachDrawTools(el) {
   const store = state.drawings;
+  const zoomBox = $('#zoom-box');
   let tool = 'cursor';
-  let draft = null;     // {prim, from} while a new drawing is being placed
+  let draft = null;     // {prim, from, placed, mode, lastPx} while a new drawing is being placed
   let drag = null;      // {prim, handle, last, before} while one is being moved
+  let zoomDrag = null;  // {x0, y0, x1, y1} while dragging a Zoom In box
   let ruler = null;     // the finished Measure on screen, if any: transient, never saved
 
   const fail = (e) => setStatus(`drawing not saved: ${e.message}`, true);
@@ -389,9 +410,15 @@ function attachDrawTools(el) {
     ruler = null;
   }
 
+  function clearZoomBox() {
+    zoomDrag = null;
+    if (zoomBox) zoomBox.style.display = 'none';
+  }
+
   function cancelDraft() {
     if (draft) release(draft.prim);
     draft = null;
+    clearZoomBox();
   }
 
   async function commitDraft() {
@@ -413,19 +440,33 @@ function attachDrawTools(el) {
     }
   }
 
+  /** Finish an active polyline (path) by dropping the live preview tail if duplicate. */
+  function finishPolyline() {
+    if (!draft || draft.mode !== 'polyline') return;
+    const pts = draft.prim.points;
+    if (pts.length > 2) {
+      const a = pts[pts.length - 1];
+      const b = pts[pts.length - 2];
+      if (a.ts === b.ts && a.price === b.price) pts.pop();
+    }
+    if (pts.length < 2) { cancelDraft(); return; }
+    draft.prim.updateAllViews();
+    draft.prim.requestUpdate();
+    commitDraft();
+  }
+
   /** Carry every anchor the pointer has not fixed yet to `pt` — the live preview. */
   function preview(pt) {
     if (!draft) return;
+    if (draft.mode === 'polyline') {
+      draft.prim.movePoint(draft.prim.points.length - 1, pt);
+      return;
+    }
     for (let i = draft.placed; i < draft.prim.points.length; i++) draft.prim.movePoint(i, pt);
   }
 
   /** A press — or the release of a press-drag — with a tool chosen: fix the next
-   *  anchor where the pointer is, and commit once the kind has all of them.
-   *
-   * One anchor per press, for a kind of any arity: a level is finished by its
-   * first press, a trendline by its second, and a three-anchor kind Task 8 adds
-   * needs no change here.
-   */
+   *  anchor where the pointer is, and commit once the kind has all of them. */
   function place(p) {
     // The ruler is the one tool that never writes, so it works read-only too.
     if (store.readOnly && tool !== 'measure') return;
@@ -433,6 +474,8 @@ function attachDrawTools(el) {
     if (!pt) return;                       // off scale: this press places nothing
     if (!draft) {
       const rule = tool === 'measure';
+      const freehand = !rule && store.isFreehand(tool);
+      const polyline = !rule && store.isPolyline(tool);
       const need = rule ? Measure.POINTS : store.anchors(tool);
       if (!need) return;
       let style = toolDefaultStyle(tool);
@@ -440,10 +483,12 @@ function attachDrawTools(el) {
         const text = TextNote.ask();
         if (!text) return;                 // cancelled: the tool stays armed
         style = { ...style, text };
+      } else if (tool === 'callout') {
+        const text = Callout.ask();
+        if (!text) return;
+        style = { ...style, text };
       }
       if (!Object.keys(style).length) style = undefined;
-      // Every anchor starts stacked on the press; the pointer then carries the
-      // ones it has not fixed yet.
       const pts = Array.from({ length: need }, () => ({ ...pt }));
       let prim;
       if (rule) {
@@ -452,11 +497,28 @@ function attachDrawTools(el) {
       } else {
         prim = store.draft(tool, pts, style);
       }
-      draft = { prim, from: p, placed: 0 };
+      const mode = freehand ? 'freehand' : (polyline ? 'polyline' : 'fixed');
+      draft = { prim, from: p, placed: 0, mode, lastPx: p };
+      if (mode === 'freehand') {
+        draft.placed = 1;
+        return;
+      }
+      if (mode === 'polyline') {
+        draft.placed = 1;
+        return;
+      }
+    } else if (draft.mode === 'polyline') {
+      // Fix the current preview vertex and append a new live preview tip
+      draft.prim.movePoint(draft.prim.points.length - 1, pt);
+      if (draft.prim.points.length < 400) {
+        draft.prim.points.push({ ...pt });
+        draft.prim.updateAllViews();
+        draft.prim.requestUpdate();
+      }
+      draft.placed = draft.prim.points.length - 1;
+      draft.from = p;
+      return;
     }
-    // The press is where the anchor lands, not merely where the preview happened
-    // to stop: a click-click with no mouse travel between the presses would
-    // otherwise leave two anchors stacked on one spot.
     preview(pt);
     draft.placed += 1;
     draft.from = p;
@@ -482,6 +544,19 @@ function attachDrawTools(el) {
     dropRuler();                           // the next click clears a measure readout
     const p = at(e);
     if (!inPricePane(p.y)) return;
+    if (tool === 'zoom') {
+      zoomDrag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+      if (zoomBox) {
+        zoomBox.style.left = `${p.x}px`;
+        zoomBox.style.top = `${p.y}px`;
+        zoomBox.style.width = '0px';
+        zoomBox.style.height = '0px';
+        zoomBox.style.display = 'block';
+      }
+      el.setPointerCapture(e.pointerId);
+      e.preventDefault();
+      return;
+    }
     if (tool !== 'cursor') { place(p); return; }
     if (state.locked) return;              // drawings locked: no selecting or dragging
     const hit = store.at(p.x, p.y);
@@ -494,18 +569,36 @@ function attachDrawTools(el) {
     drag = { prim: hit, handle: hit.hitHandle(p.x, p.y), last, before: anchorsOf(hit) };
     setInteractive(false);
     el.setPointerCapture(e.pointerId);
-    // preventDefault below keeps the press from reaching the chart's own pan —
-    // but it also suppresses the focus change, which would leave the caret in
-    // the symbol box and send the Delete that follows there instead of here.
     if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     e.preventDefault();
   });
 
   el.addEventListener('pointermove', (e) => {
-    // Cheapest test first: pointAt goes through series.data(), which copies every
-    // bar on screen, and an idle pointer has nothing to move.
+    if (zoomDrag) {
+      const p = at(e);
+      zoomDrag.x1 = p.x; zoomDrag.y1 = p.y;
+      if (zoomBox) {
+        zoomBox.style.left = `${Math.min(zoomDrag.x0, p.x)}px`;
+        zoomBox.style.top = `${Math.min(zoomDrag.y0, p.y)}px`;
+        zoomBox.style.width = `${Math.abs(p.x - zoomDrag.x0)}px`;
+        zoomBox.style.height = `${Math.abs(p.y - zoomDrag.y0)}px`;
+      }
+      return;
+    }
     if (!draft && !drag) return;
     const p = at(e);
+    if (draft && draft.mode === 'freehand') {
+      if (Math.hypot(p.x - draft.lastPx.x, p.y - draft.lastPx.y) < 4) return;
+      const pt = store.pointAt(p.x, p.y);   // freehand ignores magnet so curves stay smooth
+      if (!pt) return;
+      if (draft.prim.points.length < 400) {
+        draft.prim.points.push(pt);
+        draft.prim.updateAllViews();
+        draft.prim.requestUpdate();
+      }
+      draft.lastPx = p;
+      return;
+    }
     const pt = snapToOHLC(store.pointAt(p.x, p.y));
     if (!pt) return;
     if (draft) { preview(pt); return; }
@@ -515,16 +608,40 @@ function attachDrawTools(el) {
   });
 
   el.addEventListener('pointerup', (e) => {
+    if (zoomDrag) {
+      const z = zoomDrag;
+      clearZoomBox();
+      if (Math.abs(z.x1 - z.x0) > 12) {
+        const scale = state.chart.timeScale();
+        const l0 = scale.coordinateToLogical(Math.min(z.x0, z.x1));
+        const l1 = scale.coordinateToLogical(Math.max(z.x0, z.x1));
+        if (l0 !== null && l1 !== null && l1 > l0) {
+          scale.setVisibleLogicalRange({ from: l0, to: l1 });
+        }
+        if (!state.keepDrawing) state.toolbar.set('cursor');
+      }
+      return;
+    }
     if (drag) { endDrag(); return; }
+    if (draft && draft.mode === 'freehand') {
+      commitDraft();
+      return;
+    }
     // A press-drag-release fixes the next anchor in one gesture; a press that did
     // not travel leaves it to the following press, so a click-click also works.
     const p = at(e);
-    if (draft && Math.hypot(p.x - draft.from.x, p.y - draft.from.y) > 4) place(p);
+    if (draft && draft.mode === 'fixed' && Math.hypot(p.x - draft.from.x, p.y - draft.from.y) > 4) place(p);
   });
-  el.addEventListener('pointercancel', () => { if (drag) endDrag(); });
+  el.addEventListener('dblclick', () => {
+    if (draft && draft.mode === 'polyline') finishPolyline();
+  });
+  el.addEventListener('pointercancel', () => {
+    if (drag) endDrag();
+    if (zoomDrag) clearZoomBox();
+  });
 
   // Shortcuts. Escape abandons a drawing in progress and returns to the cursor
-  // (or, already there, just deselects); Delete / Backspace removes the selection.
+  // (or, already there, just deselects); Enter finishes a polyline; Delete removes selection.
   window.addEventListener('keydown', (e) => {
     const t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
@@ -537,6 +654,11 @@ function attachDrawTools(el) {
         && ((e.key === 'y' || e.key === 'Y') || ((e.key === 'z' || e.key === 'Z') && e.shiftKey))) {
       e.preventDefault();
       if (state.history) state.history.redo().then(() => { syncPicker(); syncHist(); }, fail);
+      return;
+    }
+    if (e.key === 'Enter' && draft && draft.mode === 'polyline') {
+      e.preventDefault();
+      finishPolyline();
       return;
     }
     if (e.key === 'Escape') {
@@ -562,7 +684,7 @@ function attachDrawTools(el) {
     cancelDraft();
     tool = next || 'cursor';
     if (tool !== 'cursor') store.select(null);
-    el.style.cursor = tool === 'cursor' ? '' : 'crosshair';
+    el.style.cursor = tool === 'cursor' ? '' : (tool === 'zoom' ? 'zoom-in' : 'crosshair');
     setInteractive(tool === 'cursor');
     syncPicker();
   }

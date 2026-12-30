@@ -252,3 +252,42 @@ def test_datepricerange_and_custom_style_roundtrip():
 
     asyncio.run(go())
     db.close()
+
+
+def test_tv_rail_kinds_fixed_and_variable_arity():
+    app, db = _app()
+    pts3 = [{"ts": 1000, "price": 100.0}, {"ts": 2000, "price": 120.0}, {"ts": 2000, "price": 90.0}]
+    pts5 = [{"ts": 1000 + i * 100, "price": 100.0 + i} for i in range(5)]
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            # 3-anchor longpos
+            r = await c.post("/api/drawings", json={
+                "action": "add", "symbol": "SOL-USDT-SWAP", "tf": "1D",
+                "kind": "longpos", "points": pts3,
+            }, headers={"X-Journal-Token": TOKEN})
+            assert r.status == 200, await r.text()
+
+            # Variable-length brush (5 points ok, 1 point rejected)
+            r = await c.post("/api/drawings", json={
+                "action": "add", "symbol": "SOL-USDT-SWAP", "tf": "1D",
+                "kind": "brush", "points": pts5, "style": {"color": "#e9c46a", "width": 2},
+            }, headers={"X-Journal-Token": TOKEN})
+            assert r.status == 200, await r.text()
+            bad = await c.post("/api/drawings", json={
+                "action": "add", "symbol": "SOL-USDT-SWAP", "tf": "1D",
+                "kind": "brush", "points": [pts5[0]],
+            }, headers={"X-Journal-Token": TOKEN})
+            assert bad.status == 400
+
+            # 1-anchor sticker with emoji icon
+            r = await c.post("/api/drawings", json={
+                "action": "add", "symbol": "SOL-USDT-SWAP", "tf": "1D",
+                "kind": "sticker", "points": [pts3[0]], "style": {"icon": "🚀"},
+            }, headers={"X-Journal-Token": TOKEN})
+            assert r.status == 200, await r.text()
+            rows = (await r.json())["drawings"]
+            assert any(x["kind"] == "sticker" and x["style"]["icon"] == "🚀" for x in rows)
+
+    asyncio.run(go())
+    db.close()

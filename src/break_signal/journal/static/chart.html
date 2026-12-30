@@ -46,14 +46,14 @@
   #status { margin-left:auto; font-size:12px; white-space:nowrap }
   #status.err { color:var(--dn) }
 
-  /* left rail: one button per drawing tool, `cursor` the resting state */
+  /* left rail: TradingView-style grouped drawing toolbar + bottom management controls */
   #rail { position:absolute; inset:44px auto 0 0; width:48px; border-right:1px solid var(--line);
           background:var(--bg); z-index:3; display:flex; flex-direction:column; align-items:center;
-          gap:4px; padding:6px 0; overflow:visible }
+          gap:2px; padding:5px 0; overflow:visible }
   #rail .rsep { width:24px; height:1px; background:var(--line); margin:3px 0; flex:none }
-  #rail button { width:34px; height:34px; display:grid; place-items:center; background:transparent;
+  #rail button { width:30px; height:30px; display:grid; place-items:center; background:transparent;
                  color:var(--muted); border:1px solid transparent; border-radius:6px; cursor:pointer;
-                 padding:0 }
+                 padding:0; flex:none }
   #rail button:hover { color:var(--fg); border-color:var(--line) }
   #rail button.on { color:var(--accent); border-color:var(--accent); background:var(--panel) }
   #rail button:disabled { opacity:.35; cursor:not-allowed }
@@ -152,6 +152,15 @@
                                  border:1px solid var(--line); border-radius:5px; font-family:inherit }
   #style .op:hover, #style .auto-btn:hover { color:var(--fg); border-color:var(--muted) }
   #style .op.on, #style .auto-btn.on { color:var(--accent); border-color:var(--accent) }
+  #style .stk { width:26px; height:24px; display:grid; place-items:center; padding:0; cursor:pointer;
+                font-size:15px; line-height:1; background:transparent; border:1px solid transparent;
+                border-radius:5px }
+  #style .stk:hover { background:var(--bg); border-color:var(--line) }
+  #style .stk.on { background:var(--bg); border-color:var(--accent) }
+
+  /* drag-to-zoom selection rectangle over the price pane */
+  #zoom-box { position:absolute; display:none; pointer-events:none; z-index:4;
+              background:rgba(41,98,255,.16); border:1px solid #2962ff }
 
   /* OHLC legend + indicator badge, floating over the top-left of the price pane */
   #legend { position:absolute; left:56px; top:50px; z-index:3; pointer-events:none;
@@ -201,39 +210,6 @@
       </svg>
     </button>
     <span class="sep"></span>
-    <button id="tool-magnet" title="Magnet — snap drawings to O/H/L/C">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M6 3 V11 a6 6 0 0 0 12 0 V3"/>
-        <path d="M6 7 H10 M14 7 H18"/>
-      </svg>
-    </button>
-    <button id="tool-hide" title="Hide / show drawings">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M2 12 S5 5 12 5 S22 12 22 12 S19 19 12 19 S2 12 2 12"/>
-        <circle cx="12" cy="12" r="3"/>
-      </svg>
-    </button>
-    <button id="tool-keep" title="Keep drawing — stay on the tool after each draw">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M9 3 H15 L14 9 L18 13 H6 L10 9 Z"/><path d="M12 13 V21"/>
-      </svg>
-    </button>
-    <button id="tool-lock" title="Lock drawings — ignore selection and dragging">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11 V8 a4 4 0 0 1 8 0 V11"/>
-      </svg>
-    </button>
-    <button id="tool-clear" title="Remove all drawings on this symbol / timeframe">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
-           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M4 7 H20 M9 7 V5 a1 1 0 0 1 1 -1 H14 a1 1 0 0 1 1 1 V7 M6 7 L7 20 a1 1 0 0 0 1 1 H16 a1 1 0 0 0 1 -1 L18 7"/>
-      </svg>
-    </button>
-    <span class="sep"></span>
     <button id="tool-log" title="Logarithmic / linear price scale">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -265,10 +241,10 @@
   </span>
 </div>
 <div id="rail">
-  <button data-tool="cursor" title="Cursor — select, move or delete a drawing">
+  <button data-tool="cursor" title="Crosshair / Cursor — select, move or delete a drawing">
     <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
-      <path d="M5 3 L5 19 L9.5 14.5 L12.5 21 L15 20 L12 13.5 L18.5 13.5 Z"/>
+         stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <path d="M12 3 V9 M12 15 V21 M3 12 H9 M15 12 H21"/>
     </svg>
   </button>
 
@@ -392,26 +368,26 @@
     </div>
   </div>
 
-  <span class="rsep"></span>
-  <button data-tool="rect" title="Rectangle — click one corner, then the opposite one">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
-      <rect x="4" y="6" width="16" height="12"/>
-    </svg>
-  </button>
-  <button data-tool="text" title="Text — click where the note goes">
-    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-         stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-      <path d="M5 6 L19 6 M12 6 L12 19"/>
-    </svg>
-  </button>
-
-  <!-- Measure & Range: persistent Date & Price Range + quick transient Measure ruler. -->
-  <div class="rgroup" data-group="range">
-    <button class="rgbtn" data-group-btn title="Measure &amp; Range">
+  <!-- Projection & Positions: Long/Short position, Date & Price Range, Price Range. -->
+  <div class="rgroup" data-group="projection">
+    <button class="rgbtn" data-group-btn title="Projection &amp; Positions">
       <span class="rgicon"></span><span class="rgcaret"></span>
     </button>
     <div class="rflyout">
+      <button data-tool="longpos" title="Long position — click Entry, Target (TP), then Stop (SL)">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 6 H20 M4 14 H20 M4 19 H20"/><path d="M10 9 V12 H14" stroke-width="1.6"/>
+          <circle cx="5" cy="6" r="1.5" fill="currentColor" stroke="none"/><circle cx="5" cy="19" r="1.5" fill="currentColor" stroke="none"/>
+        </svg><span>Long position</span>
+      </button>
+      <button data-tool="shortpos" title="Short position — click Entry, Target (TP), then Stop (SL)">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 5 H20 M4 10 H20 M4 18 H20"/><path d="M14 12 H10 V14 H14 V16 H10" stroke-width="1.5"/>
+          <circle cx="5" cy="5" r="1.5" fill="currentColor" stroke="none"/><circle cx="5" cy="18" r="1.5" fill="currentColor" stroke="none"/>
+        </svg><span>Short position</span>
+      </button>
       <button data-tool="datepricerange" title="Date &amp; Price Range — persistent Δ / % / bars / Vol box">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -420,17 +396,168 @@
           <path d="M6 12 H18 M18 12 L15.5 9.5 M18 12 L15.5 14.5"/>
         </svg><span>Date &amp; price range</span>
       </button>
-      <button data-tool="measure" title="Measure — quick ruler (disappears on next click)">
+      <button data-tool="pricerange" title="Price range — vertical price Δ and % box">
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
              stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="8" width="18" height="8"/>
-          <path d="M7 8 L7 12 M11 8 L11 11 M15 8 L15 12 M19 8 L19 11"/>
-        </svg><span>Measure (quick)</span>
+          <path d="M4 5 H20 M4 19 H20 M12 5 V19 M9 8 L12 5 L15 8"/>
+        </svg><span>Price range</span>
       </button>
     </div>
   </div>
+
+  <!-- Brush & Geometric Shapes: Brush, Highlighter, Rectangle, Ellipse, Triangle, Path. -->
+  <div class="rgroup" data-group="shapes">
+    <button class="rgbtn" data-group-btn title="Brush &amp; Shapes">
+      <span class="rgicon"></span><span class="rgcaret"></span>
+    </button>
+    <div class="rflyout">
+      <button data-tool="brush" title="Brush — drag to sketch freehand">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M18.5 3.5 a2.1 2.1 0 0 1 3 3 L12 16 l-4 1 1-4 Z"/>
+          <path d="M4 20 c2 0 3.5-1 4-3"/>
+        </svg><span>Brush</span>
+      </button>
+      <button data-tool="highlighter" title="Highlighter — wide translucent freehand marker">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 11 L15 5 L20 10 L14 16 Z"/><path d="M9 11 L6 14 L10 18 L14 16"/><path d="M4 20 H12"/>
+        </svg><span>Highlighter</span>
+      </button>
+      <button data-tool="rect" title="Rectangle — click one corner, then the opposite one">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <rect x="4" y="6" width="16" height="12"/>
+        </svg><span>Rectangle</span>
+      </button>
+      <button data-tool="ellipse" title="Ellipse — click opposite corners of the bounding box">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" aria-hidden="true">
+          <ellipse cx="12" cy="12" rx="8" ry="5.5"/>
+        </svg><span>Ellipse</span>
+      </button>
+      <button data-tool="triangle" title="Triangle — click three vertices">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 4 L20 19 H4 Z"/>
+        </svg><span>Triangle</span>
+      </button>
+      <button data-tool="path" title="Path — click points, double-click or Enter to finish">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 18 L8 10 L14 15 L20 6"/><path d="M15 6 H20 V11"/>
+        </svg><span>Path</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Annotations: Text, Callout, Price Label, Arrow Up/Down. -->
+  <div class="rgroup" data-group="annotations">
+    <button class="rgbtn" data-group-btn title="Annotations">
+      <span class="rgicon"></span><span class="rgcaret"></span>
+    </button>
+    <div class="rflyout">
+      <button data-tool="text" title="Text — click where the note goes">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M5 6 L19 6 M12 6 L12 19"/>
+        </svg><span>Text</span>
+      </button>
+      <button data-tool="callout" title="Callout — click target point, then bubble location">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="6" y="4" width="14" height="10" rx="2"/><path d="M10 14 L5 20"/>
+        </svg><span>Callout</span>
+      </button>
+      <button data-tool="pricelabel" title="Price label — click to pin a price tag">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 12 L9 7 H20 V17 H9 Z"/><circle cx="10" cy="12" r="1.2" fill="currentColor" stroke="none"/>
+        </svg><span>Price label</span>
+      </button>
+      <button data-tool="arrowup" title="Arrow up — click to place an upward marker">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 4 L19 12 H14.5 V20 H9.5 V12 H5 Z"/>
+        </svg><span>Arrow up</span>
+      </button>
+      <button data-tool="arrowdown" title="Arrow down — click to place a downward marker">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20 L19 12 H14.5 V4 H9.5 V12 H5 Z"/>
+        </svg><span>Arrow down</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Stickers / Icons -->
+  <button data-tool="sticker" title="Sticker / Icon — pick an emoji in the bottom bar and click to place">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="8.5"/><circle cx="9" cy="10" r="1" fill="currentColor" stroke="none"/>
+      <circle cx="15" cy="10" r="1" fill="currentColor" stroke="none"/><path d="M8.5 14.5 a4 4 0 0 0 7 0"/>
+    </svg>
+  </button>
+
+  <span class="rsep"></span>
+
+  <!-- Measure (quick ruler) & Zoom In -->
+  <button data-tool="measure" title="Measure — quick ruler (disappears on next click)">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 16 L16 4 L20 8 L8 20 Z"/>
+      <path d="M9 11 L11 13 M12 8 L14 10 M6 14 L8 16"/>
+    </svg>
+  </button>
+  <button data-tool="zoom" title="Zoom In — drag a box on the chart to zoom in">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 L20 20"/>
+      <path d="M10.5 7.5 V13.5 M7.5 10.5 H13.5"/>
+    </svg>
+  </button>
+
+  <span class="rsep"></span>
+
+  <!-- Drawing management controls (matching TradingView's left rail bottom) -->
+  <button id="tool-magnet" title="Magnet — snap drawings to O/H/L/C">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M6 3 V11 a6 6 0 0 0 12 0 V3"/>
+      <path d="M6 7 H10 M14 7 H18"/>
+    </svg>
+  </button>
+  <button id="tool-keep" title="Stay in drawing mode — keep tool active after each draw">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M13 4 L17 8 L8 17 H4 V13 Z"/><rect x="13" y="15" width="7" height="5" rx="1"/>
+      <path d="M14.5 15 V13.5 a2 2 0 0 1 4 0 V15"/>
+    </svg>
+  </button>
+  <button id="tool-lock" title="Lock all drawings — ignore selection and dragging">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11 V8 a4 4 0 0 1 8 0 V11"/>
+    </svg>
+  </button>
+  <button id="tool-hide" title="Hide / show all drawings">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M2 12 S5 5 12 5 S22 12 22 12 S19 19 12 19 S2 12 2 12"/>
+      <circle cx="12" cy="12" r="3"/>
+    </svg>
+  </button>
+
+  <span class="rsep"></span>
+
+  <button id="tool-clear" title="Remove all drawings on this symbol / timeframe">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 7 H20 M9 7 V5 a1 1 0 0 1 1 -1 H14 a1 1 0 0 1 1 1 V7 M6 7 L7 20 a1 1 0 0 0 1 1 H16 a1 1 0 0 0 1 -1 L18 7"/>
+    </svg>
+  </button>
 </div>
-<div id="chart"><div id="levels"></div></div>
+<div id="chart"><div id="levels"></div><div id="zoom-box"></div></div>
 <aside id="watchlist">
   <div class="wl-head"><span>Watchlist</span><span id="wl-updated" class="muted"></span></div>
   <div class="wl-cols"><span>Symbol</span><span>Last</span><span>Chg%</span></div>

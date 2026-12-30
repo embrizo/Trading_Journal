@@ -28,7 +28,7 @@ from .models import (
     TradeEvent,
 )
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_version (
@@ -171,7 +171,7 @@ CREATE TABLE IF NOT EXISTS drawings (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     symbol     TEXT NOT NULL,
     tf         TEXT NOT NULL,
-    kind       TEXT NOT NULL CHECK (kind IN ('trendline','hline','ray','rect','fib','text','vline','arrow','channel','fibext','fibtime','pitchfork','gannfan','gannbox','extended','hray','crossline','infoline','trendangle','datepricerange')),
+    kind       TEXT NOT NULL CHECK (kind IN ('trendline','hline','ray','rect','fib','text','vline','arrow','channel','fibext','fibtime','pitchfork','gannfan','gannbox','extended','hray','crossline','infoline','trendangle','datepricerange','longpos','shortpos','pricerange','ellipse','triangle','brush','highlighter','path','callout','pricelabel','arrowup','arrowdown','sticker')),
     points     TEXT NOT NULL,
     style      TEXT,
     created_ts INTEGER NOT NULL,
@@ -355,6 +355,41 @@ def _migrate_v7(conn: sqlite3.Connection) -> None:
     )
 
 
+_DRAWING_KINDS_V8 = (
+    _DRAWING_KINDS_V7
+    + ",'longpos','shortpos','pricerange','ellipse','triangle',"
+    + "'brush','highlighter','path','callout','pricelabel','arrowup','arrowdown','sticker'"
+)
+
+
+def _migrate_v8(conn: sqlite3.Connection) -> None:
+    """v7 → v8: allow TradingView-rail drawing kinds (positions, price range,
+    shapes/brush/path, annotations, stickers). Same table-rebuild as v4–v7.
+    A fresh DB already has the new shape (the schema lists 'sticker')."""
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='drawings'").fetchone()
+    if row and "sticker" in (row[0] or ""):
+        return
+    conn.executescript(
+        f"""
+        ALTER TABLE drawings RENAME TO drawings_v7;
+        CREATE TABLE drawings (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol     TEXT NOT NULL,
+            tf         TEXT NOT NULL,
+            kind       TEXT NOT NULL CHECK (kind IN ({_DRAWING_KINDS_V8})),
+            points     TEXT NOT NULL,
+            style      TEXT,
+            created_ts INTEGER NOT NULL,
+            updated_ts INTEGER NOT NULL
+        );
+        INSERT INTO drawings SELECT * FROM drawings_v7;
+        DROP TABLE drawings_v7;
+        CREATE INDEX IF NOT EXISTS idx_drawings_sym ON drawings(symbol, tf);
+        """
+    )
+
+
 def _loads(raw: Any) -> dict:
     try:
         d = json.loads(raw or "{}")
@@ -371,6 +406,7 @@ _MIGRATIONS: list[tuple[int, Any]] = [
     (5, _migrate_v5),
     (6, _migrate_v6),
     (7, _migrate_v7),
+    (8, _migrate_v8),
 ]
 
 # Bilingual word bank. Users extend freely; names are unique case-insensitively.

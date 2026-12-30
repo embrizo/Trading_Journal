@@ -331,3 +331,41 @@ def test_datepricerange_migration_v6_to_v7(tmp_path):
     assert {r["kind"] for r in rows} == {"rect", "datepricerange"}
     assert any(r["id"] == did and r["style"]["fillAlpha"] == 0.25 for r in rows)
     jdb.close()
+
+
+def test_tv_rail_migration_v7_to_v8(tmp_path):
+    """A v7 database upgrades cleanly to v8 and accepts all new TradingView-rail kinds."""
+    from break_signal.journal.db import _DRAWING_KINDS_V7, JournalDB, SCHEMA_VERSION
+
+    path = tmp_path / "v7.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(f"""
+        CREATE TABLE schema_version (version INTEGER NOT NULL, applied_ts INTEGER NOT NULL);
+        INSERT INTO schema_version VALUES (7, 1000);
+        CREATE TABLE drawings (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol     TEXT NOT NULL,
+            tf         TEXT NOT NULL,
+            kind       TEXT NOT NULL CHECK (kind IN ({_DRAWING_KINDS_V7})),
+            points     TEXT NOT NULL,
+            style      TEXT,
+            created_ts INTEGER NOT NULL,
+            updated_ts INTEGER NOT NULL
+        );
+        INSERT INTO drawings (symbol, tf, kind, points, style, created_ts, updated_ts)
+        VALUES ('SOL-USDT-SWAP', '1D', 'datepricerange', '[{{"ts":1,"price":10}},{{"ts":2,"price":20}}]', NULL, 100, 100);
+    """)
+    conn.commit()
+    conn.close()
+
+    jdb = JournalDB(path)
+    assert jdb.conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == SCHEMA_VERSION
+    jdb.drawing_add("SOL-USDT-SWAP", "1D", "longpos",
+                    [{"ts": 1, "price": 100.0}, {"ts": 2, "price": 120.0}, {"ts": 2, "price": 90.0}])
+    jdb.drawing_add("SOL-USDT-SWAP", "1D", "brush",
+                    [{"ts": 1, "price": 100.0}, {"ts": 2, "price": 105.0}, {"ts": 3, "price": 102.0}])
+    jdb.drawing_add("SOL-USDT-SWAP", "1D", "sticker",
+                    [{"ts": 1, "price": 100.0}], {"icon": "🎯"})
+    kinds = {r["kind"] for r in jdb.drawings_for("SOL-USDT-SWAP", "1D")}
+    assert kinds == {"datepricerange", "longpos", "brush", "sticker"}
+    jdb.close()

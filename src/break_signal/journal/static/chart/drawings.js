@@ -27,6 +27,19 @@ import { CrossLine } from './primitives/crossline.js';
 import { InfoLine } from './primitives/infoline.js';
 import { TrendAngle } from './primitives/trendangle.js';
 import { DatePriceRange } from './primitives/datepricerange.js';
+import { LongPosition } from './primitives/longpos.js';
+import { ShortPosition } from './primitives/shortpos.js';
+import { PriceRange } from './primitives/pricerange.js';
+import { Ellipse } from './primitives/ellipse.js';
+import { Triangle } from './primitives/triangle.js';
+import { Brush } from './primitives/brush.js';
+import { Highlighter } from './primitives/highlighter.js';
+import { Path } from './primitives/path.js';
+import { Callout } from './primitives/callout.js';
+import { PriceLabel } from './primitives/pricelabel.js';
+import { ArrowUp } from './primitives/arrowup.js';
+import { ArrowDown } from './primitives/arrowdown.js';
+import { Sticker } from './primitives/sticker.js';
 
 const API = '/api/drawings';
 
@@ -42,7 +55,9 @@ export const KINDS = {
   rect: Rect, channel: Channel, fib: Fib, text: TextNote,
   fibext: FibExt, fibtime: FibTime, pitchfork: Pitchfork, gannfan: GannFan, gannbox: GannBox,
   extended: Extended, hray: HRay, crossline: CrossLine, infoline: InfoLine, trendangle: TrendAngle,
-  datepricerange: DatePriceRange,
+  datepricerange: DatePriceRange, longpos: LongPosition, shortpos: ShortPosition, pricerange: PriceRange,
+  ellipse: Ellipse, triangle: Triangle, brush: Brush, highlighter: Highlighter, path: Path,
+  callout: Callout, pricelabel: PriceLabel, arrowup: ArrowUp, arrowdown: ArrowDown, sticker: Sticker,
 };
 
 export class DrawingStore {
@@ -279,5 +294,15 @@ export class DrawingStore {
   anchors(kind) {
     const Cls = KINDS[kind];
     return Cls ? Cls.POINTS : 0;
+  }
+
+  isFreehand(kind) {
+    const Cls = KINDS[kind];
+    return !!(Cls && Cls.FREEHAND);
+  }
+
+  isPolyline(kind) {
+    const Cls = KINDS[kind];
+    return !!(Cls && Cls.POLYLINE);
   }
 }

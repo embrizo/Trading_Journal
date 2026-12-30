@@ -449,3 +449,35 @@ def test_datepricerange_and_per_tool_color_picker_wired():
 
     asyncio.run(go())
     db.close()
+
+
+def test_tradingview_left_rail_tools_wired():
+    """All TradingView left-rail groups (projection, shapes, annotations),
+    stickers, zoom, and bottom management controls are served and wired."""
+    app, db = _app()
+
+    async def go():
+        async with TestClient(TestServer(app)) as c:
+            body = await (await c.get("/chart")).text()
+            new_kinds = (
+                "longpos", "shortpos", "pricerange",
+                "ellipse", "triangle", "brush", "highlighter", "path",
+                "callout", "pricelabel", "arrowup", "arrowdown", "sticker",
+            )
+            for tool in (*new_kinds, "zoom", "measure"):
+                assert f'data-tool="{tool}"' in body, tool
+            for grp in ("trend", "fibgann", "projection", "shapes", "annotations"):
+                assert f'data-group="{grp}"' in body, grp
+            for mod in new_kinds:
+                r = await c.get(f"/static/chart/primitives/{mod}.js")
+                assert r.status == 200, mod
+                assert "no-cache" in r.headers.get("Cache-Control", ""), mod
+            store = await (await c.get("/static/chart/drawings.js")).text()
+            for kind in new_kinds:
+                assert f"{kind}:" in store, kind
+            # Zoom works read-only (in ALWAYS)
+            tb = await (await c.get("/static/chart/toolbar.js")).text()
+            assert "'zoom'" in tb
+
+    asyncio.run(go())
+    db.close()

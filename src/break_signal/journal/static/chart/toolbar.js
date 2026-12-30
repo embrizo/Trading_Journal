@@ -15,8 +15,8 @@
 // tool, `active()` reports it, and `onTool(kind)` fires on every change.
 
 const READ_ONLY_TITLE = 'read-only — set web.write_token to draw';
-// What still works with writes off: looking, selecting, and the transient ruler.
-const ALWAYS = new Set(['cursor', 'measure']);
+// What still works with writes off: looking, selecting, the transient ruler, and zoom.
+const ALWAYS = new Set(['cursor', 'measure', 'zoom']);
 
 export function attachToolbar(el, { onTool, canWrite = true } = {}) {
   let tool = 'cursor';

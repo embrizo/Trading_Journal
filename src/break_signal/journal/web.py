@@ -459,25 +459,31 @@ def _make_alerts_handler(cfg: "Config", db: JournalDB, respond):
 
 
 # Anchors each kind needs — the authoritative count the JS primitives' static
-# POINTS getters also use. An add with the wrong count is rejected rather than
-# stored as a row that loads but never paints (its drawOn guard bails).
-_KIND_POINTS = {
+# POINTS getters also use. None means variable-length (>= 2 points, e.g. freehand
+# brush/highlighter or multi-vertex path).
+_KIND_POINTS: dict[str, int | None] = {
     "trendline": 2, "hline": 1, "ray": 2, "rect": 2, "fib": 2, "text": 1,
     "vline": 1, "arrow": 2, "channel": 3, "fibext": 3, "fibtime": 2,
     "pitchfork": 3, "gannfan": 2, "gannbox": 2, "extended": 2, "hray": 1,
     "crossline": 1, "infoline": 2, "trendangle": 2, "datepricerange": 2,
+    "longpos": 3, "shortpos": 3, "pricerange": 2,
+    "ellipse": 2, "triangle": 3, "brush": None, "highlighter": None, "path": None,
+    "callout": 2, "pricelabel": 1, "arrowup": 1, "arrowdown": 1, "sticker": 1,
 }
 DRAWING_KINDS = tuple(_KIND_POINTS)
 
 
-def _check_points(points: Any, need: int | None = None) -> list[dict]:
+def _check_points(points: Any, need: int | None = None, *, min_points: int = 1) -> list[dict]:
     """A non-empty list of {"ts", "price"} with real numbers, or ValueError naming `points`.
 
     When ``need`` is given, the list must hold exactly that many anchors — the
-    arity the drawing's kind requires.
+    arity the drawing's kind requires. Variable-length kinds pass ``need=None``
+    and ``min_points=2`` (capped at 500 to bound payload size).
     """
     if not isinstance(points, list) or not points:
         raise ValueError("points must be a non-empty list of {ts, price}")
+    if len(points) > 500:
+        raise ValueError(f"points cannot exceed 500 anchors, got {len(points)}")
     for p in points:
         if not isinstance(p, dict):
             raise ValueError("points must be a non-empty list of {ts, price}")
@@ -487,6 +493,8 @@ def _check_points(points: Any, need: int | None = None) -> list[dict]:
                 raise ValueError(f"points[].{k} must be a finite number")
     if need is not None and len(points) != need:
         raise ValueError(f"this kind needs exactly {need} point(s), got {len(points)}")
+    if need is None and len(points) < min_points:
+        raise ValueError(f"this kind needs at least {min_points} point(s), got {len(points)}")
     return points
 
 
@@ -525,7 +533,8 @@ def _make_drawings_handler(cfg: "Config", db: JournalDB, tools: Tools, respond):
                     if kind not in DRAWING_KINDS:
                         return respond({"error": f"kind must be one of {'|'.join(DRAWING_KINDS)}"},
                                        status=400)
-                    points = _check_points(body.get("points"), _KIND_POINTS[kind])
+                    need = _KIND_POINTS[kind]
+                    points = _check_points(body.get("points"), need, min_points=2 if need is None else 1)
                     style = body.get("style")
                     if style is not None and not isinstance(style, dict):
                         return respond({"error": "style must be an object"}, status=400)
